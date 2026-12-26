@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: MyHUD
+## Notes: 仿官方冷却管理器 + 增强特效、分段条与单位框体 v0.8
+## Author: Custom
+## Version: 0.8.0
+## SavedVariables: MyHUDDB
+
+Core\Compat.lua
+Core\Serializer.lua
+Core\EventBus.lua
+Core\Conditions.lua
+Core\Database.lua
+Core\Engine.lua
+Providers\Spell.lua
+Providers\Aura.lua
+Providers\Resource.lua
+Providers\AuraBar.lua
+Providers\UnitFrame.lua
+Providers\Custom.lua
+Widgets\Icon.lua
+Widgets\Bar.lua
+Widgets\UnitFrame.lua
+UI\ConfigPanel.lua
