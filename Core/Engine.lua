@@ -13,6 +13,10 @@ local isEditMode = false
 local previewItemId = nil
 local previewEffectsEnabled = true
 local pendingRebuild = false
+local rangeWatchFrames = {}
+local rangeTicker = CreateFrame("Frame")
+rangeTicker._elapsed = 0
+rangeTicker:Hide()
 
 function NS.RegisterWidget(kind, widgetDef)
     widgetRegistry[kind] = widgetDef
@@ -328,6 +332,8 @@ end
 
 local function ClearRuntime()
     NS.EventBus.ClearAll()
+    rangeWatchFrames = {}
+    rangeTicker:Hide()
 
     for _, frame in pairs(runtimeFrames) do
         local cfg = frame.cfg
@@ -407,7 +413,11 @@ local function EvaluateInstance(frame)
     if cfg.kind == "icon" and type(cfg.conditions) == "table" and #cfg.conditions > 0 then
         local condPassed = NS.Conditions.Evaluate(cfg, state, frame)
         if not condPassed then
-            if cfg.inactiveBehavior == "desaturate" then
+            if cfg.inactiveBehavior == "no_effect" then
+                state.highlight = false
+                state.outerAlpha = 1
+                state.innerAlpha = 1
+            elseif cfg.inactiveBehavior == "desaturate" then
                 state.active = true
                 state.desaturate = true
                 state.highlight = false
@@ -423,6 +433,12 @@ local function EvaluateInstance(frame)
         end
     end
 
+    if (not isEditMode) and cfg.kind == "icon" and frame.parentGroup and frame.parentGroup.cfg and frame.parentGroup.cfg.hideUnavailable then
+        if state.desaturate and not state.highlight then
+            state.active = false
+        end
+    end
+
     widget.ApplyState(frame, state, isEditMode, forcePreview)
 
     if frame.parentGroup and frame.parentGroup.cfg and frame.parentGroup.cfg.dynamicLayout then
@@ -431,6 +447,25 @@ local function EvaluateInstance(frame)
         end
     end
 end
+
+rangeTicker:SetScript("OnUpdate", function(self, dt)
+    self._elapsed = self._elapsed + dt
+    if self._elapsed < 0.10 then
+        return
+    end
+    self._elapsed = 0
+
+    if not UnitExists("target") then
+        return
+    end
+
+    for i = 1, #rangeWatchFrames do
+        local frame = rangeWatchFrames[i]
+        if frame and frame.cfg then
+            EvaluateInstance(frame)
+        end
+    end
+end)
 
 local function UpdateGroupVisibilities()
     for _, gFrame in pairs(groupFramesMap) do
@@ -485,6 +520,16 @@ local function SubscribeProviderEvents(wFrame, providerDef, cfg)
             AddSub(sub.event, sub.unit)
         else
             AddSub(sub, nil)
+        end
+    end
+
+    if type(cfg.conditions) == "table" then
+        for i = 1, #cfg.conditions do
+            if cfg.conditions[i].type == "spell_range" then
+                table.insert(rangeWatchFrames, wFrame)
+                rangeTicker:Show()
+                break
+            end
         end
     end
 end

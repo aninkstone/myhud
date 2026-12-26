@@ -93,8 +93,8 @@ function Compat.ScanUnitAurasForDisplay(unit, filter, maxCount, outList)
                 break
             end
 
-            local data = C_UnitAuras.GetAuraDataByIndex(unit, i, auraFilter)
-            if not data then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, auraFilter)
+            if not ok or not data then
                 break
             end
 
@@ -352,8 +352,8 @@ function Compat.FindUnitAura(unit, spellInput, filter, onlyMine)
 
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
-            local data = C_UnitAuras.GetAuraDataByIndex(unit, i, auraFilter)
-            if not data then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, auraFilter)
+            if not ok or not data then
                 break
             end
 
@@ -427,8 +427,8 @@ function Compat.ScanUnitAuras(unit, filter)
 
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
-            local data = C_UnitAuras.GetAuraDataByIndex(unit, i, auraFilter)
-            if not data then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, auraFilter)
+            if not ok or not data then
                 break
             end
             if data.name and not Compat.IsSecret(data.name) and not seen[data.name] then
@@ -538,6 +538,37 @@ function Compat.IsSpellUsableAndReady(spellInput)
         return false
     end
     return Compat.IsSpellReady(spellInput)
+end
+
+function Compat.IsSpellInRange(spellInput, unit)
+    local key = Compat.NormalizeSpellInput(spellInput)
+    local targetUnit = unit or "target"
+    if not key or not UnitExists(targetUnit) then
+        return false, false
+    end
+
+    local res = nil
+    if C_Spell and C_Spell.IsSpellInRange then
+        local ok, val = pcall(C_Spell.IsSpellInRange, key, targetUnit)
+        if ok then
+            res = val
+        end
+    elseif IsSpellInRange then
+        local ok, val = pcall(IsSpellInRange, tostring(key), targetUnit)
+        if ok then
+            res = val
+        end
+    end
+
+    if Compat.IsSecret(res) then
+        return false, true
+    end
+
+    if res == true or res == 1 then
+        return true, false
+    end
+
+    return false, false
 end
 
 function Compat.IsBuffUp(spellInput, unit, onlyMine)

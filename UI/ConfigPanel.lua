@@ -27,6 +27,7 @@ local LAYOUT_OPTIONS = {
 local INACTIVE_OPTIONS = {
     { value = "hide", label = "隐藏" },
     { value = "desaturate", label = "变灰" },
+    { value = "no_effect", label = "仅取消特效 (保持图标常亮)" },
 }
 
 local ORIENTATION_OPTIONS = {
@@ -652,11 +653,16 @@ local inspCardPool = CreatePool(
     function(parent)
         local card = CreateFrame("Frame", nil, parent)
         NS.Compat.ApplyFlatBackdrop(card, 0.09, 0.09, 0.11, 0.92, 0.26, 0.24, 0.20, 0.85)
+        local typeLabel = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        typeLabel:SetPoint("LEFT", card, "LEFT", 7, 0)
+        typeLabel:SetTextColor(0.92, 0.80, 0.45, 1)
+        card.typeLabel = typeLabel
         return card
     end,
     function(card)
         card:Hide()
         card:ClearAllPoints()
+        card.typeLabel:SetText("")
     end
 )
 
@@ -1622,9 +1628,7 @@ local function RenderConditionCard(panel, item, rule, idx, y)
     card:Show()
 
     local t = rule.type
-    local typeLabel = AcquireInspText(panel, "GameFontNormalSmall", GetOptionLabel(NS.Conditions.TYPE_OPTIONS, t))
-    typeLabel:SetPoint("LEFT", card, "LEFT", 7, 0)
-    typeLabel:SetTextColor(0.92, 0.80, 0.45, 1)
+    card.typeLabel:SetText(GetOptionLabel(NS.Conditions.TYPE_OPTIONS, t))
 
     local delBtn = AcquireFlatBtn(panel, 20, 18, "×", function()
         table.remove(item.conditions, idx)
@@ -1733,6 +1737,16 @@ local function RenderConditionCard(panel, item, rule, idx, y)
             end)
         end)
         spBtn:SetPoint("LEFT", card, "LEFT", 90, 0)
+
+    elseif t == "spell_range" then
+        local rngBtn = AcquireDropdown(panel, 170, 19, GetOptionLabel(NS.Conditions.RANGE_OPTIONS, rule.val or "in_range"), function(self)
+            ShowSelectPopup(self, NS.Conditions.RANGE_OPTIONS, rule.val or "in_range", function(chosen)
+                rule.val = chosen.value
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshInspector()
+            end)
+        end)
+        rngBtn:SetPoint("LEFT", card, "LEFT", 90, 0)
     end
 
     return y - 32
@@ -1834,6 +1848,7 @@ function ConfigPanel.RefreshInspector()
         y = RenderInspectorField(panel, item, { key = "layout", label = "排列方向", type = "select", options = LAYOUT_OPTIONS }, y)
         y = RenderInspectorField(panel, item, { key = "dynamicLayout", label = "图标隐藏时自动补位重排", type = "checkbox" }, y)
         if item.category ~= "bars" then
+            y = RenderInspectorField(panel, item, { key = "hideUnavailable", label = "隐藏不可用/冷却中的技能", type = "checkbox" }, y)
             y = RenderInspectorField(panel, item, { key = "iconSize", label = "图标尺寸", type = "number" }, y)
         end
         y = RenderInspectorField(panel, item, { key = "spacing", label = "元素间距", type = "number" }, y)

@@ -23,6 +23,12 @@ Conditions.TYPE_OPTIONS = {
     { value = "target_debuff", label = "目标 Debuff" },
     { value = "stance", label = "当前姿态 / 形态" },
     { value = "spell_state", label = "技能状态" },
+    { value = "spell_range", label = "技能射程" },
+}
+
+Conditions.RANGE_OPTIONS = {
+    { value = "in_range", label = "目标在射程内" },
+    { value = "out_of_range", label = "目标超出射程" },
 }
 
 Conditions.NUM_OP_OPTIONS = {
@@ -60,6 +66,9 @@ function Conditions.CreateDefaultRule(ruleType)
     end
     if ruleType == "stance" then
         return { type = "stance", val = "1" }
+    end
+    if ruleType == "spell_range" then
+        return { type = "spell_range", val = "in_range" }
     end
     return { type = "spell_state", val = "usable" }
 end
@@ -131,6 +140,8 @@ function Conditions.GetSubscriptions(cfg)
             table.insert(subs, "SPELL_UPDATE_CHARGES")
             table.insert(subs, "SPELL_UPDATE_USABLE")
             table.insert(subs, "ACTIONBAR_UPDATE_USABLE")
+        elseif t == "spell_range" then
+            table.insert(subs, "PLAYER_TARGET_CHANGED")
         end
     end
 
@@ -214,6 +225,19 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
             return "bool", Compat.IsSpellReady(cfg.spell)
         end
         return "bool", Compat.IsSpellUsableAndReady(cfg.spell)
+
+    elseif t == "spell_range" then
+        if not UnitExists("target") then
+            return "bool", false
+        end
+        local inRange, isSecret = Compat.IsSpellInRange(cfg.spell, "target")
+        if isSecret then
+            return "bool", false
+        end
+        if rule.val == "out_of_range" then
+            return "bool", not inRange
+        end
+        return "bool", inRange
     end
 
     return "bool", true
