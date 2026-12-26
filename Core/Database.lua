@@ -3,7 +3,7 @@ local _, NS = ...
 local Database = {}
 NS.Database = Database
 
-local SCHEMA_VERSION = 9
+local SCHEMA_VERSION = 13
 local activeProfileKey = "DEFAULT"
 local activeProfileName = "默认"
 local activeClassFile = "WARRIOR"
@@ -37,6 +37,12 @@ local function EnsureBarDefaults(it)
     if it.barStyle == nil then
         it.barStyle = "continuous"
     end
+    if it.barTexture == nil then
+        it.barTexture = "flat"
+    end
+    if it.bgAlpha == nil then
+        it.bgAlpha = 60
+    end
     if it.segments == nil then
         it.segments = 5
     end
@@ -56,7 +62,7 @@ local function EnsureBarDefaults(it)
         it.barMode = "duration_stacks"
     end
     if it.barColor == nil then
-        it.barColor = "gold"
+        it.barColor = (it.provider == "aura_bar") and "gold" or "auto"
     end
     if it.x == nil then
         it.x = 0
@@ -117,11 +123,142 @@ local function EnsureUnitFrameDefaults(it)
     if it.hideBlizzard == nil then
         it.hideBlizzard = false
     end
+    if it.showAuras == nil then
+        it.showAuras = (it.unit == "player" or it.unit == "target")
+    end
+    if it.auraFilterMode == nil then
+        if it.unit == "player" then
+            it.auraFilterMode = "buffs"
+        else
+            it.auraFilterMode = "auto"
+        end
+    end
+    if it.auraOnlyMine == nil then
+        it.auraOnlyMine = (it.unit ~= "player")
+    end
+    if it.auraShowTimer == nil then
+        it.auraShowTimer = true
+    end
+    if it.auraSize == nil then
+        it.auraSize = 16
+    end
+    if it.auraFontSize == nil then
+        it.auraFontSize = 8
+    end
+    if it.auraMax == nil then
+        it.auraMax = 12
+    end
     if it.x == nil then
         it.x = 0
     end
     if it.y == nil then
         it.y = 0
+    end
+end
+
+local function EnsureCastBarDefaults(it)
+    EnsureCommonDefaults(it)
+
+    if it.enabled == nil then
+        it.enabled = true
+    end
+    if it.independent == nil then
+        it.independent = true
+    end
+    if it.hideBlizzard == nil then
+        it.hideBlizzard = false
+    end
+    if it.showIcon == nil then
+        it.showIcon = true
+    end
+    if it.showSpellName == nil then
+        it.showSpellName = true
+    end
+    if it.showTimer == nil then
+        it.showTimer = true
+    end
+    if it.barTexture == nil then
+        it.barTexture = "flat_grad"
+    end
+    if it.bgAlpha == nil then
+        it.bgAlpha = 60
+    end
+    if it.width == nil then
+        it.width = 240
+    end
+    if it.height == nil then
+        it.height = 18
+    end
+    if it.x == nil then
+        it.x = 0
+    end
+    if it.y == nil then
+        it.y = (it.unit == "target") and -110 or -270
+    end
+end
+
+local function AppendDefaultCastBars(items)
+    local hasGroup = false
+    local hasPlayer = false
+    local hasTarget = false
+
+    for i = 1, #items do
+        local it = items[i]
+        if it.id == "grp_castbars" then
+            hasGroup = true
+        elseif it.id == "cb_player" then
+            hasPlayer = true
+        elseif it.id == "cb_target" then
+            hasTarget = true
+        end
+    end
+
+    if not hasGroup then
+        table.insert(items, {
+            id = "grp_castbars",
+            name = "玩家与目标施法条",
+            kind = "group",
+            category = "castbars",
+            isCustom = false,
+            layout = "static",
+            dynamicLayout = false,
+            visibility = "always",
+            iconSize = 32,
+            spacing = 4,
+            collapsed = false,
+            x = 0,
+            y = 0,
+        })
+    end
+
+    if not hasPlayer then
+        local cb = {
+            id = "cb_player",
+            name = "玩家施法条",
+            kind = "castbar",
+            provider = "castbar",
+            unit = "player",
+            groupId = "grp_castbars",
+            x = 0,
+            y = -270,
+        }
+        EnsureCastBarDefaults(cb)
+        table.insert(items, cb)
+    end
+
+    if not hasTarget then
+        local cb = {
+            id = "cb_target",
+            name = "目标施法条",
+            kind = "castbar",
+            provider = "castbar",
+            unit = "target",
+            groupId = "grp_castbars",
+            x = 0,
+            y = -110,
+        }
+        EnsureCastBarDefaults(cb)
+        table.insert(items, cb)
     end
 end
 
@@ -411,6 +548,7 @@ local function CreateDefaultProfile(classFile)
     table.insert(items, barPower)
 
     AppendDefaultUnitFrames(items)
+    AppendDefaultCastBars(items)
 
     local nextId = 20
 
@@ -505,6 +643,8 @@ local function MigrateProfile(profile)
             EnsureBarDefaults(it)
         elseif it.kind == "unitframe" then
             EnsureUnitFrameDefaults(it)
+        elseif it.kind == "castbar" then
+            EnsureCastBarDefaults(it)
         elseif it.kind == "icon" then
             if it.provider == "threshold" or it.provider == "condition" then
                 local newConds = {}
@@ -557,6 +697,7 @@ local function MigrateProfile(profile)
     end
 
     AppendDefaultUnitFrames(profile.items)
+    AppendDefaultCastBars(profile.items)
     profile.schemaVersion = SCHEMA_VERSION
 end
 
@@ -832,6 +973,17 @@ function Database.ImportString(encodedStr)
                     it.groupId = "grp_unitframes"
                     items[i] = it
                     return true, "已更新单位框体: " .. tostring(it.name or it.unit)
+                end
+            end
+        elseif it.kind == "castbar" then
+            EnsureCastBarDefaults(it)
+            local items = Database.GetItems()
+            for i = 1, #items do
+                if items[i].kind == "castbar" and items[i].unit == it.unit then
+                    it.id = items[i].id
+                    it.groupId = "grp_castbars"
+                    items[i] = it
+                    return true, "已更新施法条: " .. tostring(it.name or it.unit)
                 end
             end
         elseif it.kind == "icon" then

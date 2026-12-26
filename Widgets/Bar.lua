@@ -13,6 +13,27 @@ local function ClampSegments(val)
     return n
 end
 
+local function CreateFlatSheen(statusBar)
+    local sheen = statusBar:CreateTexture(nil, "ARTWORK", nil, 2)
+    sheen:SetAllPoints(statusBar)
+    sheen:SetColorTexture(1, 1, 1, 1)
+    sheen:SetBlendMode("ADD")
+
+    local ok = false
+    if CreateColor and sheen.SetGradient then
+        local cTop = CreateColor(1, 1, 1, 0.20)
+        local cBot = CreateColor(1, 1, 1, 0.0)
+        ok = pcall(sheen.SetGradient, sheen, "VERTICAL", cBot, cTop)
+    end
+
+    if not ok then
+        sheen:SetColorTexture(1, 1, 1, 0.08)
+    end
+
+    sheen:Hide()
+    return sheen
+end
+
 local function PositionBarText(bar, orientation, width)
     bar.valueText:ClearAllPoints()
     if orientation == "VERTICAL" and width < 48 then
@@ -22,7 +43,7 @@ local function PositionBarText(bar, orientation, width)
     end
 end
 
-local function EnsureSegmentBars(bar, count, orientation, width, height, gap)
+local function EnsureSegmentBars(bar, count, orientation, width, height, gap, barTex, showSheen, bgAlpha, color)
     local container = bar.segContainer
     container:SetAllPoints(bar)
 
@@ -34,20 +55,33 @@ local function EnsureSegmentBars(bar, count, orientation, width, height, gap)
     local totalGap = (count - 1) * gap
     local segW = isVertical and width or math.max(2, (width - totalGap) / count)
     local segH = isVertical and math.max(2, (height - totalGap) / count) or height
+    local r = color and color[1] or 0.95
+    local g = color and color[2] or 0.76
+    local b = color and color[3] or 0.22
 
     for i = 1, count do
         local sb = bar.segBars[i]
         if not sb then
             sb = CreateFrame("StatusBar", nil, container)
-            sb:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+            sb:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
             sb:SetMinMaxValues(0, 1)
             NS.Compat.CreateBorder(sb, 0, 0, 0, 0.95)
 
             local sbg = sb:CreateTexture(nil, "BACKGROUND")
             sbg:SetAllPoints(sb)
-            sbg:SetColorTexture(0.09, 0.09, 0.10, 0.88)
+            sbg:SetColorTexture(0.09, 0.09, 0.10, 0.65)
+            sb.sbg = sbg
+            sb.sheen = CreateFlatSheen(sb)
 
             bar.segBars[i] = sb
+        end
+
+        sb:SetStatusBarTexture(barTex)
+        sb.sbg:SetColorTexture(r * 0.24, g * 0.24, b * 0.24, bgAlpha)
+        if showSheen then
+            sb.sheen:Show()
+        else
+            sb.sheen:Hide()
         end
 
         sb:SetOrientation(orientation)
@@ -94,7 +128,7 @@ local function EnsureResourceDividers(bar, count, orientation, width, height)
     end
 end
 
-local function UpdateAuraVisual(bar, remain, duration, stacks, mode, isSegmented, segments, color, showText)
+local function UpdateAuraVisual(bar, remain, duration, stacks, mode, isSegmented, segments, color, showText, bgAlpha)
     local r = color and color[1] or 0.95
     local g = color and color[2] or 0.76
     local b = color and color[3] or 0.22
@@ -121,7 +155,6 @@ local function UpdateAuraVisual(bar, remain, duration, stacks, mode, isSegmented
                     local segVal = math.max(0, math.min(1, ratio * segments - (i - 1)))
                     sb:SetValue(segVal)
                 else
-                    -- 底层已满格保持实心，仅最顶部当前激活格按剩余时间倒数，杜绝视觉断层
                     if i < stacks then
                         sb:SetValue(1)
                     elseif i == stacks then
@@ -136,6 +169,7 @@ local function UpdateAuraVisual(bar, remain, duration, stacks, mode, isSegmented
         bar.segContainer:Hide()
         bar.divLayer:Hide()
         bar.bg:Show()
+        bar.bg:SetColorTexture(r * 0.24, g * 0.24, b * 0.24, bgAlpha or 0.6)
         bar:SetStatusBarColor(r, g, b)
         if mode == "stacks" then
             bar:SetMinMaxValues(0, math.max(1, segments))
@@ -177,13 +211,14 @@ function BarWidget.Create(parent, cfg)
     local bar = CreateFrame("StatusBar", nil, parent)
     bar:SetSize(width, height)
     bar:SetOrientation(orientation)
-    bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
     bar.borderBg = Compat.CreateBorder(bar, 0, 0, 0, 0.9)
 
     local bg = bar:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(bar)
-    bg:SetColorTexture(0.1, 0.1, 0.1, 0.85)
+    bg:SetColorTexture(0.1, 0.1, 0.1, 0.6)
     bar.bg = bg
+    bar.sheen = CreateFlatSheen(bar)
 
     local segContainer = CreateFrame("Frame", nil, bar)
     segContainer:SetAllPoints(bar)
@@ -250,7 +285,8 @@ function BarWidget.Create(parent, cfg)
             bar._isSegmented,
             bar._segments or 5,
             bar._color,
-            bar.cfg and bar.cfg.showText
+            bar.cfg and bar.cfg.showText,
+            bar._bgAlpha or 0.6
         )
     end)
     bar.timerDriver = timerDriver
@@ -271,6 +307,7 @@ function BarWidget.Reset(bar, cfg)
     bar:SetValue(0)
     bar.bg:Show()
     bar.borderBg:Show()
+    bar.sheen:Hide()
     bar.segContainer:Hide()
     bar.divLayer:Hide()
     bar.valueText:SetText("")
@@ -287,10 +324,16 @@ function BarWidget.ApplyState(bar, state, isEditMode)
     local isSegmented = (cfg.barStyle == "segmented")
     local segments = ClampSegments(cfg.segments)
     local gap = tonumber(cfg.segmentGap) or 2
+    local texKey = cfg.barTexture or "flat"
+    local barTex = NS.Compat.GetBarTexture(texKey)
+    local showSheen = (texKey == "flat_grad")
+    local bgAlpha = math.max(0, math.min(100, tonumber(cfg.bgAlpha) or 60)) / 100
 
     bar._isEditMode = isEditMode and true or false
+    bar._bgAlpha = bgAlpha
     bar:SetSize(width, height)
     bar:SetOrientation(orientation)
+    bar:SetStatusBarTexture(barTex)
     PositionBarText(bar, orientation, width)
 
     if state.active or isEditMode then
@@ -304,15 +347,21 @@ function BarWidget.ApplyState(bar, state, isEditMode)
     if state.isAuraBar then
         if isSegmented then
             bar.borderBg:Hide()
-            EnsureSegmentBars(bar, segments, orientation, width, height, gap)
+            bar.sheen:Hide()
+            EnsureSegmentBars(bar, segments, orientation, width, height, gap, barTex, showSheen, bgAlpha, state.color)
         else
             bar.borderBg:Show()
+            if showSheen then
+                bar.sheen:Show()
+            else
+                bar.sheen:Hide()
+            end
         end
 
         if not state.active and isEditMode then
             bar.timerDriver:Hide()
             local previewStacks = math.max(1, math.min(segments, math.ceil(segments * 0.75)))
-            UpdateAuraVisual(bar, 4.2, 6.0, previewStacks, state.barMode or "duration_stacks", isSegmented, segments, state.color, cfg.showText)
+            UpdateAuraVisual(bar, 4.2, 6.0, previewStacks, state.barMode or "duration_stacks", isSegmented, segments, state.color, cfg.showText, bgAlpha)
             return
         end
 
@@ -326,7 +375,7 @@ function BarWidget.ApplyState(bar, state, isEditMode)
             bar._expTime = state.expirationTime
             bar._duration = state.duration
             local remain = math.max(0, state.expirationTime - GetTime())
-            UpdateAuraVisual(bar, remain, state.duration, bar._stacks, bar._barMode, isSegmented, segments, state.color, cfg.showText)
+            UpdateAuraVisual(bar, remain, state.duration, bar._stacks, bar._barMode, isSegmented, segments, state.color, cfg.showText, bgAlpha)
             if bar._barMode ~= "stacks" then
                 bar.timerDriver:Show()
             else
@@ -336,7 +385,7 @@ function BarWidget.ApplyState(bar, state, isEditMode)
             bar.timerDriver:Hide()
             bar._expTime = nil
             bar._duration = nil
-            UpdateAuraVisual(bar, nil, nil, bar._stacks, bar._barMode, isSegmented, segments, state.color, cfg.showText)
+            UpdateAuraVisual(bar, nil, nil, bar._stacks, bar._barMode, isSegmented, segments, state.color, cfg.showText, bgAlpha)
         end
         return
     end
@@ -345,6 +394,11 @@ function BarWidget.ApplyState(bar, state, isEditMode)
     bar.segContainer:Hide()
     bar.bg:Show()
     bar.borderBg:Show()
+    if showSheen then
+        bar.sheen:Show()
+    else
+        bar.sheen:Hide()
+    end
 
     if isSegmented then
         bar.divLayer:Show()
@@ -353,9 +407,9 @@ function BarWidget.ApplyState(bar, state, isEditMode)
         bar.divLayer:Hide()
     end
 
-    if state.color then
-        bar:SetStatusBarColor(state.color[1], state.color[2], state.color[3])
-    end
+    local c = state.color or { 0.85, 0.45, 0.2 }
+    bar:SetStatusBarColor(c[1], c[2], c[3])
+    bar.bg:SetColorTexture(c[1] * 0.28, c[2] * 0.28, c[3] * 0.28, bgAlpha)
 
     if state.maxValue then
         bar:SetMinMaxValues(0, state.maxValue)

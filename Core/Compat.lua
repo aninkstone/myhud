@@ -22,10 +22,11 @@ Compat.MOTION_OPTIONS = {
 }
 
 Compat.BAR_TEXTURE_OPTIONS = {
-    { value = "flat", label = "扁平纯色 (极简现代)", path = "Interface\\Buttons\\WHITE8X8" },
-    { value = "smooth", label = "平滑微光 (RaidFrames)", path = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill" },
+    { value = "flat", label = "极简纯色 (Flat)", path = "Interface\\Buttons\\WHITE8X8" },
+    { value = "flat_grad", label = "现代微渐变 (扁平高光)", path = "Interface\\Buttons\\WHITE8X8" },
+    { value = "smooth", label = "平滑微光 (Raid)", path = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill" },
+    { value = "modern", label = "现代柔和 (BarFill)", path = "Interface\\TargetingFrame\\UI-TargetingFrame-BarFill" },
     { value = "blizzard", label = "暴雪经典状态条", path = "Interface\\TargetingFrame\\UI-StatusBar" },
-    { value = "gradient", label = "细腻渐变 (PaperDoll)", path = "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar" },
 }
 
 Compat.UNIT_HP_COLOR_OPTIONS = {
@@ -45,6 +46,122 @@ Compat.UNIT_PW_COLOR_OPTIONS = {
     { value = "gold", label = "金黄色" },
     { value = "white", label = "纯白色" },
 }
+
+Compat.BAR_COLOR_OPTIONS = {
+    { value = "auto", label = "自动 (资源 / 职业默认色)" },
+    { value = "gold", label = "金黄 (盾牌/物理)" },
+    { value = "blue", label = "冰蓝 (闪电/法术)" },
+    { value = "green", label = "翠绿 (血量/治疗)" },
+    { value = "red", label = "烈红 (怒气/减益)" },
+    { value = "yellow", label = "亮黄 (能量/集中)" },
+    { value = "purple", label = "紫罗兰 (暗影/奥术)" },
+    { value = "cyan", label = "青色 (防护/控制)" },
+    { value = "white", label = "纯白色" },
+}
+
+local BAR_COLOR_PRESETS = {
+    gold = { 0.95, 0.76, 0.22 },
+    blue = { 0.25, 0.68, 0.98 },
+    green = { 0.22, 0.84, 0.30 },
+    red = { 0.88, 0.24, 0.22 },
+    yellow = { 0.96, 0.86, 0.24 },
+    purple = { 0.74, 0.42, 0.96 },
+    cyan = { 0.20, 0.86, 0.84 },
+    white = { 0.92, 0.92, 0.95 },
+}
+
+function Compat.GetPresetColor(colorKey)
+    if colorKey and BAR_COLOR_PRESETS[colorKey] then
+        return BAR_COLOR_PRESETS[colorKey]
+    end
+    return nil
+end
+
+function Compat.ScanUnitAurasForDisplay(unit, filter, maxCount, outList)
+    local results = outList or {}
+    if not unit or not UnitExists(unit) then
+        return results
+    end
+
+    local limit = maxCount or 12
+    local auraFilter = filter or "HELPFUL"
+    local isHarmfulFilter = (string.find(auraFilter, "HARMFUL", 1, true) ~= nil)
+
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            if #results >= limit then
+                break
+            end
+
+            local data = C_UnitAuras.GetAuraDataByIndex(unit, i, auraFilter)
+            if not data then
+                break
+            end
+
+            local durationObj = nil
+            if data.auraInstanceID and C_UnitAuras.GetAuraDuration then
+                local okDur, obj = pcall(C_UnitAuras.GetAuraDuration, unit, data.auraInstanceID)
+                if okDur then
+                    durationObj = obj
+                end
+            end
+
+            local countText = ""
+            if data.applications ~= nil then
+                if not Compat.IsSecret(data.applications) then
+                    if data.applications > 1 then
+                        countText = tostring(data.applications)
+                    end
+                elseif data.auraInstanceID and C_UnitAuras.GetAuraApplicationDisplayCount then
+                    local okCnt, cntStr = pcall(C_UnitAuras.GetAuraApplicationDisplayCount, unit, data.auraInstanceID, 2, 99)
+                    if okCnt and cntStr then
+                        countText = cntStr
+                    end
+                end
+            end
+
+            table.insert(results, {
+                index = i,
+                filter = auraFilter,
+                auraInstanceID = data.auraInstanceID,
+                icon = data.icon or 134400,
+                duration = data.duration,
+                expirationTime = data.expirationTime,
+                durationObj = durationObj,
+                countText = countText,
+                isHarmful = isHarmfulFilter,
+            })
+        end
+        return results
+    end
+
+    if UnitAura then
+        for i = 1, 40 do
+            if #results >= limit then
+                break
+            end
+
+            local name, icon, count, _, duration, expirationTime = UnitAura(unit, i, auraFilter)
+            if not name then
+                break
+            end
+
+            table.insert(results, {
+                index = i,
+                filter = auraFilter,
+                auraInstanceID = nil,
+                icon = icon or 134400,
+                duration = duration,
+                expirationTime = expirationTime,
+                durationObj = nil,
+                countText = (count and count > 1) and tostring(count) or "",
+                isHarmful = isHarmfulFilter,
+            })
+        end
+    end
+
+    return results
+end
 
 Compat.SOUND_OPTIONS = {
     { value = "none", label = "无提示音", soundID = nil },

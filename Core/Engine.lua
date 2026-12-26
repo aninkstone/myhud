@@ -83,7 +83,7 @@ local function SetupDraggable(frame)
         if InCombatLockdown() and cfg.kind == "unitframe" then
             return
         end
-        if cfg.kind == "group" or cfg.independent or cfg.kind == "unitframe" then
+        if cfg.kind == "group" or cfg.independent or cfg.kind == "unitframe" or cfg.kind == "castbar" then
             self:StartMoving()
         end
     end)
@@ -94,7 +94,7 @@ local function SetupDraggable(frame)
         if not cfg then
             return
         end
-        if cfg.kind ~= "group" and not cfg.independent and cfg.kind ~= "unitframe" then
+        if cfg.kind ~= "group" and not cfg.independent and cfg.kind ~= "unitframe" and cfg.kind ~= "castbar" then
             return
         end
         if InCombatLockdown() and cfg.kind == "unitframe" then
@@ -490,7 +490,6 @@ local function SubscribeProviderEvents(wFrame, providerDef, cfg)
 end
 
 function Engine.RebuildAll()
-    -- 战斗中延迟重建安全框体，防止触发暴雪保护拦截
     if InCombatLockdown() then
         pendingRebuild = true
         return
@@ -503,7 +502,7 @@ function Engine.RebuildAll()
 
     for i = 1, #items do
         local cfg = items[i]
-        if cfg.kind == "group" and cfg.category ~= "unitframes" then
+        if cfg.kind == "group" and cfg.category ~= "unitframes" and cfg.category ~= "castbars" then
             local gFrame = AcquireGroupFrame(cfg)
             runtimeFrames[cfg.id] = gFrame
             groupFramesMap[cfg.id] = gFrame
@@ -517,7 +516,7 @@ function Engine.RebuildAll()
             local providerDef = providerRegistry[cfg.provider]
 
             if widgetDef and providerDef then
-                if cfg.kind == "unitframe" then
+                if cfg.kind == "unitframe" or cfg.kind == "castbar" then
                     if cfg.enabled ~= false then
                         local wFrame = AcquireWidgetFrame(cfg.kind, UIParent, cfg, widgetDef)
                         wFrame.providerDef = providerDef
@@ -570,8 +569,17 @@ function Engine.RebuildAll()
     Engine.SetEditMode(isEditMode)
 end
 
+function Engine.IsEditMode()
+    return isEditMode
+end
+
+function Engine.ToggleEditMode()
+    Engine.SetEditMode(not isEditMode)
+    return isEditMode
+end
+
 function Engine.SetEditMode(enabled)
-    isEditMode = enabled
+    isEditMode = enabled and true or false
 
     for _, frame in pairs(runtimeFrames) do
         local cfg = frame.cfg
@@ -586,13 +594,6 @@ function Engine.SetEditMode(enabled)
             end
         else
             if cfg and cfg.kind == "unitframe" then
-                if frame.editOverlay then
-                    if isEditMode then
-                        frame.editOverlay:Show()
-                    else
-                        frame.editOverlay:Hide()
-                    end
-                end
                 if frame.editTitle then
                     if isEditMode then
                         frame.editTitle:SetText(cfg.name or "单位框体")
@@ -601,7 +602,7 @@ function Engine.SetEditMode(enabled)
                         frame.editTitle:Hide()
                     end
                 end
-            elseif cfg and cfg.kind == "bar" and cfg.independent then
+            elseif cfg and (cfg.kind == "castbar" or (cfg.kind == "bar" and cfg.independent)) then
                 frame:EnableMouse(isEditMode)
                 if frame.editOverlay then
                     if isEditMode then
@@ -612,7 +613,7 @@ function Engine.SetEditMode(enabled)
                 end
                 if frame.editTitle then
                     if isEditMode then
-                        frame.editTitle:SetText(cfg.name or "状态条")
+                        frame.editTitle:SetText(cfg.name or "独立组件")
                         frame.editTitle:Show()
                     else
                         frame.editTitle:Hide()
@@ -637,6 +638,10 @@ function Engine.SetEditMode(enabled)
     end
 
     UpdateGroupVisibilities()
+
+    if NS.MinimapButton and NS.MinimapButton.UpdateState then
+        NS.MinimapButton.UpdateState()
+    end
 end
 
 function Engine.SetPreview(itemId, enabled)
@@ -669,6 +674,9 @@ stateFrame:SetScript("OnEvent", function(self, event, unit)
     if event == "PLAYER_LOGIN" then
         NS.Database.Init()
         Engine.RebuildAll()
+        if NS.MinimapButton and NS.MinimapButton.Init then
+            NS.MinimapButton.Init()
+        end
         return
     end
 

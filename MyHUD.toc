@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: MyHUD
-## Notes: 仿官方冷却管理器 + 增强特效、分段条与单位框体 v0.8
+## Notes: 仿官方冷却管理器 + 增强特效、分段条、单位框体与施法条 v0.9
 ## Author: Custom
-## Version: 0.8.0
+## Version: 0.9.0
 ## SavedVariables: MyHUDDB
 
 Core\Compat.lua
@@ -16,8 +16,11 @@ Providers\Aura.lua
 Providers\Resource.lua
 Providers\AuraBar.lua
 Providers\UnitFrame.lua
+Providers\CastBar.lua
 Providers\Custom.lua
 Widgets\Icon.lua
 Widgets\Bar.lua
 Widgets\UnitFrame.lua
+Widgets\CastBar.lua
 UI\ConfigPanel.lua
+UI\MinimapButton.lua

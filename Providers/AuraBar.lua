@@ -1,14 +1,5 @@
 local _, NS = ...
 
-local COLOR_PRESETS = {
-    gold = { 0.95, 0.76, 0.22 },
-    blue = { 0.25, 0.68, 0.98 },
-    green = { 0.24, 0.85, 0.35 },
-    red = { 0.90, 0.25, 0.25 },
-    purple = { 0.74, 0.42, 0.96 },
-    cyan = { 0.20, 0.86, 0.84 },
-}
-
 local AuraBarProvider = {
     displayName = "光环计时与次数条",
     order = 2,
@@ -39,19 +30,6 @@ local AuraBarProvider = {
                 { value = "duration_stacks", label = "计时 + 剩余次数 (分段联动)" },
                 { value = "stacks", label = "仅追踪次数 / 层数" },
                 { value = "duration", label = "仅追踪剩余时间" },
-            },
-        },
-        {
-            key = "barColor",
-            label = "条体颜色",
-            type = "select",
-            options = {
-                { value = "gold", label = "金黄 (盾牌/物理)" },
-                { value = "blue", label = "冰蓝 (闪电/法术)" },
-                { value = "green", label = "翠绿 (治疗/增益)" },
-                { value = "red", label = "烈红 (流血/减益)" },
-                { value = "purple", label = "紫罗兰 (暗影/奥术)" },
-                { value = "cyan", label = "青色 (控制/防护)" },
             },
         },
         {
@@ -93,7 +71,7 @@ function AuraBarProvider.Evaluate(cfg, state)
     local Compat = NS.Compat
     local unit, filter = ParseAuraTarget(cfg.auraTarget)
     local onlyMine = cfg.auraOnlyMine and true or false
-    local color = COLOR_PRESETS[cfg.barColor or "gold"] or COLOR_PRESETS.gold
+    local color = Compat.GetPresetColor(cfg.barColor) or { 0.95, 0.76, 0.22 }
 
     state.color = color
     state.barMode = cfg.barMode or "duration_stacks"

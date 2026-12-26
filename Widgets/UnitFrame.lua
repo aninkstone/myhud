@@ -3,6 +3,7 @@ local _, NS = ...
 local UnitFrameWidget = {}
 
 local blizzHiddenState = {}
+local blizzHooked = {}
 
 local function ApplyOutlinedFont(fs, size)
     if fs._appliedFontSize == size then
@@ -18,74 +19,246 @@ local function ApplyOutlinedFont(fs, size)
     fs:SetShadowOffset(0, 0)
 end
 
-local function SyncBlizzardFrameVisibility(unit, shouldHide)
-    if InCombatLockdown() then
-        return
-    end
-
-    local blizzFrame = nil
+local function GetBlizzardFrameForUnit(unit)
     if unit == "player" then
-        blizzFrame = PlayerFrame
-    elseif unit == "target" then
-        blizzFrame = TargetFrame
+        return PlayerFrame
     end
+    if unit == "target" then
+        return TargetFrame
+    end
+    if unit == "targettarget" then
+        return TargetFrameToT
+    end
+    return nil
+end
 
+local function SyncBlizzardFrameVisibility(unit, shouldHide)
+    local blizzFrame = GetBlizzardFrameForUnit(unit)
     if not blizzFrame then
         return
     end
 
-    if shouldHide and not blizzHiddenState[unit] then
-        blizzHiddenState[unit] = true
+    blizzHiddenState[unit] = shouldHide and true or false
+
+    if not blizzHooked[unit] and hooksecurefunc then
+        blizzHooked[unit] = true
+        hooksecurefunc(blizzFrame, "Show", function(self)
+            if blizzHiddenState[unit] then
+                self:SetAlpha(0)
+                if not InCombatLockdown() then
+                    self:EnableMouse(false)
+                    self:Hide()
+                end
+            end
+        end)
+        hooksecurefunc(blizzFrame, "SetAlpha", function(self, alpha)
+            if blizzHiddenState[unit] and alpha and alpha > 0 then
+                self:SetAlpha(0)
+            end
+        end)
+    end
+
+    if shouldHide then
         pcall(function()
             blizzFrame:SetAlpha(0)
-            blizzFrame:EnableMouse(false)
+            if not InCombatLockdown() then
+                blizzFrame:EnableMouse(false)
+                blizzFrame:Hide()
+            end
         end)
-    elseif (not shouldHide) and blizzHiddenState[unit] then
-        blizzHiddenState[unit] = false
+    else
         pcall(function()
             blizzFrame:SetAlpha(1)
-            blizzFrame:EnableMouse(true)
+            if not InCombatLockdown() then
+                blizzFrame:EnableMouse(true)
+                if unit == "player" or UnitExists(unit) then
+                    blizzFrame:Show()
+                end
+            end
         end)
     end
 end
 
-local function CreateEditHighlightBorder(parent)
-    local f = CreateFrame("Frame", nil, parent)
-    f:SetPoint("TOPLEFT", parent, "TOPLEFT", -2, 2)
-    f:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 2, -2)
-    f:SetFrameLevel(parent:GetFrameLevel() + 8)
+local function CreateFlatSheen(statusBar)
+    local sheen = statusBar:CreateTexture(nil, "ARTWORK", nil, 2)
+    sheen:SetAllPoints(statusBar)
+    sheen:SetColorTexture(1, 1, 1, 1)
+    sheen:SetBlendMode("ADD")
 
-    local edges = {}
-    local top = f:CreateTexture(nil, "OVERLAY")
-    top:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
-    top:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
-    top:SetHeight(2)
-    edges[1] = top
-
-    local bottom = f:CreateTexture(nil, "OVERLAY")
-    bottom:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
-    bottom:SetHeight(2)
-    edges[2] = bottom
-
-    local left = f:CreateTexture(nil, "OVERLAY")
-    left:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-    left:SetWidth(2)
-    edges[3] = left
-
-    local right = f:CreateTexture(nil, "OVERLAY")
-    right:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
-    right:SetWidth(2)
-    edges[4] = right
-
-    for i = 1, 4 do
-        edges[i]:SetColorTexture(0.95, 0.78, 0.22, 0.9)
+    local ok = false
+    if CreateColor and sheen.SetGradient then
+        local cTop = CreateColor(1, 1, 1, 0.20)
+        local cBot = CreateColor(1, 1, 1, 0.0)
+        ok = pcall(sheen.SetGradient, sheen, "VERTICAL", cBot, cTop)
     end
 
-    f:Hide()
-    return f
+    if not ok then
+        sheen:SetColorTexture(1, 1, 1, 0.08)
+    end
+
+    sheen:Hide()
+    return sheen
+end
+
+local function EnsureAuraButton(frame, index)
+    local btn = frame.auraButtons[index]
+    if btn then
+        return btn
+    end
+
+    btn = CreateFrame("Frame", nil, frame.auraContainer)
+    btn:EnableMouse(true)
+
+    local border = btn:CreateTexture(nil, "BACKGROUND")
+    border:SetPoint("TOPLEFT", btn, "TOPLEFT", -1, 1)
+    border:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 1, -1)
+    border:SetColorTexture(0, 0, 0, 1)
+    btn.border = border
+
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(btn)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    btn.icon = icon
+
+    local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+    cd:SetAllPoints(btn)
+    cd:SetDrawEdge(false)
+    cd:SetReverse(true)
+    btn.cooldown = cd
+
+    local count = btn:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    count:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+    count:SetJustifyH("RIGHT")
+    btn.count = count
+
+    btn:SetScript("OnEnter", function(self)
+        if not self._auraData or not self._unit or not UnitExists(self._unit) then
+            return
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        local d = self._auraData
+        local shown = false
+        if d.auraInstanceID then
+            if d.isHarmful and GameTooltip.SetUnitDebuffByAuraInstanceID then
+                shown = pcall(GameTooltip.SetUnitDebuffByAuraInstanceID, GameTooltip, self._unit, d.auraInstanceID)
+            elseif (not d.isHarmful) and GameTooltip.SetUnitBuffByAuraInstanceID then
+                shown = pcall(GameTooltip.SetUnitBuffByAuraInstanceID, GameTooltip, self._unit, d.auraInstanceID)
+            end
+        end
+        if not shown and d.index and GameTooltip.SetUnitAura then
+            pcall(GameTooltip.SetUnitAura, GameTooltip, self._unit, d.index, d.filter)
+        end
+        GameTooltip:Show()
+    end)
+
+    btn:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    btn:Hide()
+    frame.auraButtons[index] = btn
+    return btn
+end
+
+local function ApplyAuraButtonFonts(btn, size, fontSize, showTimer)
+    local fSize = math.max(6, math.min(14, tonumber(fontSize) or math.max(7, math.floor(size * 0.42))))
+
+    ApplyOutlinedFont(btn.count, fSize)
+
+    if btn.cooldown then
+        btn.cooldown.noCooldownCount = not showTimer
+        if btn.cooldown.SetHideCountdownNumbers then
+            btn.cooldown:SetHideCountdownNumbers(not showTimer)
+        end
+
+        local regions = { btn.cooldown:GetRegions() }
+        for i = 1, #regions do
+            local r = regions[i]
+            if r and r.GetObjectType and r:GetObjectType() == "FontString" then
+                ApplyOutlinedFont(r, fSize)
+            end
+        end
+    end
+end
+
+local function RenderUnitAuras(frame, cfg, state, isEditMode)
+    if not cfg.showAuras then
+        frame.auraContainer:Hide()
+        return
+    end
+
+    local auras = state.auras
+    if (not state.exists) and isEditMode then
+        auras = {
+            { icon = 132110, countText = "2", isHarmful = false },
+            { icon = 132363, countText = "5", isHarmful = true },
+            { icon = 132333, countText = "", isHarmful = false },
+            { icon = 132154, countText = "", isHarmful = true },
+        }
+    end
+
+    if not auras or #auras == 0 then
+        frame.auraContainer:Hide()
+        return
+    end
+
+    local Compat = NS.Compat
+    local size = math.max(10, math.min(36, tonumber(cfg.auraSize) or 16))
+    local fontSize = tonumber(cfg.auraFontSize) or 8
+    local showTimer = (cfg.auraShowTimer ~= false)
+    local gap = 2
+    local totalW = math.max(80, tonumber(cfg.width) or 220)
+    local perRow = math.max(1, math.floor((totalW + gap) / (size + gap)))
+    local unit = cfg.unit or "player"
+
+    frame.auraContainer:Show()
+    for i = 1, #frame.auraButtons do
+        frame.auraButtons[i]:Hide()
+    end
+
+    for i = 1, #auras do
+        local d = auras[i]
+        local btn = EnsureAuraButton(frame, i)
+        local rowIdx = math.floor((i - 1) / perRow)
+        local colIdx = (i - 1) % perRow
+
+        btn:SetSize(size, size)
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", colIdx * (size + gap), -rowIdx * (size + gap))
+        btn.icon:SetTexture(d.icon or 134400)
+        btn._unit = unit
+        btn._auraData = state.exists and d or nil
+
+        ApplyAuraButtonFonts(btn, size, fontSize, showTimer)
+
+        if d.isHarmful then
+            btn.border:SetColorTexture(0.85, 0.16, 0.16, 1)
+        else
+            btn.border:SetColorTexture(0.15, 0.15, 0.18, 1)
+        end
+
+        if d.countText and d.countText ~= "" then
+            btn.count:SetText(d.countText)
+            btn.count:Show()
+        else
+            btn.count:SetText("")
+            btn.count:Hide()
+        end
+
+        if d.durationObj and btn.cooldown.SetCooldownFromDurationObject then
+            btn.cooldown:SetCooldownFromDurationObject(d.durationObj)
+        elseif d.duration and d.expirationTime and (not Compat.IsSecret(d.duration)) and (not Compat.IsSecret(d.expirationTime)) then
+            if d.duration > 0 and d.expirationTime > 0 then
+                btn.cooldown:SetCooldown(d.expirationTime - d.duration, d.duration)
+            else
+                btn.cooldown:Clear()
+            end
+        else
+            btn.cooldown:Clear()
+        end
+
+        btn:Show()
+    end
 end
 
 local function LayoutUnitFrame(frame, cfg)
@@ -102,14 +275,21 @@ local function LayoutUnitFrame(frame, cfg)
         frame:SetSize(w, h)
     end
 
-    local barTex = NS.Compat.GetBarTexture(cfg.barTexture or "flat")
+    local texKey = cfg.barTexture or "flat"
+    local barTex = NS.Compat.GetBarTexture(texKey)
     local bgAlpha = math.max(0, math.min(100, tonumber(cfg.bgAlpha) or 55)) / 100
 
     frame.hpBar:SetStatusBarTexture(barTex)
     frame.pwBar:SetStatusBarTexture(barTex)
-    frame.hpBg:SetColorTexture(0.06, 0.06, 0.07, bgAlpha)
-    frame.pwBg:SetColorTexture(0.05, 0.04, 0.04, bgAlpha)
     frame.portraitBg:SetColorTexture(0.05, 0.05, 0.06, math.max(0.55, bgAlpha))
+
+    if texKey == "flat_grad" then
+        frame.hpSheen:Show()
+        frame.pwSheen:Show()
+    else
+        frame.hpSheen:Hide()
+        frame.pwSheen:Hide()
+    end
 
     local barArea = frame.barArea
     local portraitBox = frame.portraitBox
@@ -207,7 +387,6 @@ local function UpdatePortraitVisual(frame, cfg, state, isEditMode)
 
         if classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[classFile] then
             local l, r, t, b = unpack(CLASS_ICON_TCOORDS[classFile])
-            -- 向内裁切掉暴雪职业图标自带的银色斜角外框
             local inset = 0.025
             frame.portraitTex:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
             frame.portraitTex:SetTexCoord(l + inset, r - inset, t + inset, b - inset)
@@ -257,7 +436,6 @@ function UnitFrameWidget.Create(parent, cfg)
     frame:SetAttribute("type1", "target")
     frame:SetAttribute("type2", "togglemenu")
 
-    -- 头像容器（独立纯黑 1px 边框）
     local portraitBox = CreateFrame("Frame", nil, frame)
     NS.Compat.CreateBorder(portraitBox, 0, 0, 0, 1)
     local pBg = portraitBox:CreateTexture(nil, "BACKGROUND")
@@ -300,7 +478,6 @@ function UnitFrameWidget.Create(parent, cfg)
     frame.portraitTex = pTex
     frame.portraitModel = pModel
 
-    -- 血量与能量条容器
     local barArea = CreateFrame("Frame", nil, frame)
     barArea:SetAllPoints(frame)
     NS.Compat.CreateBorder(barArea, 0, 0, 0, 1)
@@ -315,6 +492,7 @@ function UnitFrameWidget.Create(parent, cfg)
     hpBg:SetColorTexture(0.06, 0.06, 0.07, 0.55)
     frame.hpBar = hpBar
     frame.hpBg = hpBg
+    frame.hpSheen = CreateFlatSheen(hpBar)
 
     local pwBar = CreateFrame("StatusBar", nil, barArea)
     pwBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
@@ -325,13 +503,13 @@ function UnitFrameWidget.Create(parent, cfg)
     pwBg:SetColorTexture(0.05, 0.04, 0.04, 0.55)
     frame.pwBar = pwBar
     frame.pwBg = pwBg
+    frame.pwSheen = CreateFlatSheen(pwBar)
 
     local midDivider = barArea:CreateTexture(nil, "BORDER")
     midDivider:SetHeight(1)
     midDivider:SetColorTexture(0, 0, 0, 0.95)
     frame.midDivider = midDivider
 
-    -- 文字覆盖层
     local overlayLayer = CreateFrame("Frame", nil, barArea)
     overlayLayer:SetAllPoints(barArea)
     overlayLayer:SetFrameLevel(barArea:GetFrameLevel() + 5)
@@ -342,7 +520,6 @@ function UnitFrameWidget.Create(parent, cfg)
     levelText:SetWordWrap(false)
     frame.levelText = levelText
 
-    -- 显式绑定左右锚点并禁止换行，防止中文长名被截断
     local nameText = overlayLayer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameText:SetPoint("LEFT", hpBar, "TOPLEFT", 4, 1)
     nameText:SetPoint("RIGHT", levelText, "LEFT", -6, 0)
@@ -381,11 +558,16 @@ function UnitFrameWidget.Create(parent, cfg)
     pwValText:SetTextColor(1, 1, 1, 1)
     frame.pwValText = pwValText
 
-    -- 仅绘制外围金框作为编辑提示，不叠加黄色蒙版干扰血条真实颜色
-    frame.editOverlay = CreateEditHighlightBorder(frame)
+    -- 下侧光环容器
+    local auraContainer = CreateFrame("Frame", nil, frame)
+    auraContainer:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+    auraContainer:SetSize(220, 48)
+    auraContainer:Hide()
+    frame.auraContainer = auraContainer
+    frame.auraButtons = {}
 
     local editTitle = overlayLayer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    editTitle:SetPoint("BOTTOM", frame, "TOP", 0, 9)
+    editTitle:SetPoint("BOTTOM", frame, "TOP", 0, 14)
     editTitle:Hide()
     frame.editTitle = editTitle
 
@@ -411,6 +593,7 @@ end
 
 function UnitFrameWidget.Reset(frame, cfg)
     frame.totDriver:Hide()
+    frame.auraContainer:Hide()
     frame.portraitModel._lastGuid = nil
     frame.portraitModel._initialized = false
     frame.portraitModel._targetUnit = nil
@@ -423,13 +606,13 @@ function UnitFrameWidget.Reset(frame, cfg)
         frame:SetAttribute("unit", cfg.unit or "player")
     end
 
-    frame.editOverlay:Hide()
     frame.editTitle:Hide()
 end
 
 function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     local cfg = frame.cfg
     local unit = cfg.unit or "player"
+    local bgAlpha = math.max(0, math.min(100, tonumber(cfg.bgAlpha) or 55)) / 100
     frame._isEditMode = isEditMode and true or false
 
     LayoutUnitFrame(frame, cfg)
@@ -473,13 +656,18 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
 
     if not state.exists then
         if not isEditMode then
+            frame.auraContainer:Hide()
             return
         end
         local c = { 0.78, 0.61, 0.43 }
+        local pc = { 0.85, 0.25, 0.18 }
         frame.hpBar:SetStatusBarColor(c[1], c[2], c[3])
+        frame.hpBg:SetColorTexture(c[1] * 0.24, c[2] * 0.24, c[3] * 0.24, bgAlpha)
         frame.hpBar:SetMinMaxValues(0, 100)
         frame.hpBar:SetValue(100)
-        frame.pwBar:SetStatusBarColor(0.85, 0.25, 0.18)
+
+        frame.pwBar:SetStatusBarColor(pc[1], pc[2], pc[3])
+        frame.pwBg:SetColorTexture(pc[1] * 0.28, pc[2] * 0.28, pc[3] * 0.28, bgAlpha)
         frame.pwBar:SetMinMaxValues(0, 100)
         frame.pwBar:SetValue(35)
 
@@ -500,14 +688,16 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
         frame.pwPctText:SetText((cfg.showPower and cfg.showPercent) and "35%" or "")
         frame.pwValText:SetText((cfg.showPower and cfg.showValue) and "35 100" or "")
         UpdatePortraitVisual(frame, cfg, state, true)
+        RenderUnitAuras(frame, cfg, state, true)
         return
     end
 
     local hpC = state.hpColor or { 0.78, 0.61, 0.43 }
     local nameC = state.nameColor or hpC
-    local pwC = state.powerColor or { 0.85, 0.25, 0.18 }
+    local pwC = state.powerColor or { 0.85, 0.22, 0.18 }
 
     frame.hpBar:SetStatusBarColor(hpC[1], hpC[2], hpC[3])
+    frame.hpBg:SetColorTexture(hpC[1] * 0.24, hpC[2] * 0.24, hpC[3] * 0.24, bgAlpha)
     if state.maxHp ~= nil then
         frame.hpBar:SetMinMaxValues(0, state.maxHp)
     end
@@ -517,6 +707,7 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
 
     if cfg.showPower then
         frame.pwBar:SetStatusBarColor(pwC[1], pwC[2], pwC[3])
+        frame.pwBg:SetColorTexture(pwC[1] * 0.30, pwC[2] * 0.30, pwC[3] * 0.30, bgAlpha)
         if state.maxPower ~= nil then
             frame.pwBar:SetMinMaxValues(0, state.maxPower)
         end
@@ -537,7 +728,6 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
         frame.levelText:Hide()
     end
 
-    -- 使用 C++ 原生 SetFormattedText，完美兼容机密数值与普通数值
     if cfg.showPercent and state.hpPct ~= nil then
         local okPct = pcall(frame.hpPctText.SetFormattedText, frame.hpPctText, "%.0f%%", state.hpPct)
         if not okPct then
@@ -589,10 +779,15 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     end
 
     UpdatePortraitVisual(frame, cfg, state, isEditMode)
+    RenderUnitAuras(frame, cfg, state, isEditMode)
 end
 
 function UnitFrameWidget.Destroy(frame)
     frame.totDriver:Hide()
+    frame.auraContainer:Hide()
+    if frame.cfg and frame.cfg.unit then
+        SyncBlizzardFrameVisibility(frame.cfg.unit, false)
+    end
     if not InCombatLockdown() then
         if UnregisterUnitWatch then
             pcall(UnregisterUnitWatch, frame)

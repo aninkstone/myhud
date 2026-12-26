@@ -2,6 +2,7 @@ local _, NS = ...
 
 local ResourceProvider = {
     displayName = "单位资源条",
+    order = 1,
     supportedKinds = { bar = true },
     schema = {
         {
@@ -71,18 +72,19 @@ end
 
 function ResourceProvider.Evaluate(cfg, state)
     local resType = cfg.resourceType or "player_health"
+    local autoColor = { 0.2, 0.85, 0.25 }
 
     if resType == "player_health" then
         state.active = true
         state.value = UnitHealth("player")
         state.maxValue = UnitHealthMax("player")
-        state.color = { 0.2, 0.85, 0.25 }
+        autoColor = { 0.2, 0.85, 0.25 }
     elseif resType == "player_power" or resType == "player_rage" then
         local powerType = UnitPowerType("player")
         state.active = true
         state.value = UnitPower("player", powerType)
         state.maxValue = UnitPowerMax("player", powerType)
-        state.color = GetPrimaryPowerColor()
+        autoColor = GetPrimaryPowerColor()
     elseif resType == "target_health" then
         if UnitExists("target") then
             state.active = true
@@ -93,7 +95,7 @@ function ResourceProvider.Evaluate(cfg, state)
             state.value = 0
             state.maxValue = 1
         end
-        state.color = { 0.85, 0.2, 0.2 }
+        autoColor = { 0.85, 0.2, 0.2 }
     elseif resType == "pet_health" then
         if UnitExists("pet") then
             state.active = true
@@ -104,7 +106,13 @@ function ResourceProvider.Evaluate(cfg, state)
             state.value = 0
             state.maxValue = 1
         end
-        state.color = { 0.25, 0.78, 0.75 }
+        autoColor = { 0.25, 0.78, 0.75 }
+    end
+
+    if cfg.barColor and cfg.barColor ~= "auto" then
+        state.color = NS.Compat.GetPresetColor(cfg.barColor) or autoColor
+    else
+        state.color = autoColor
     end
 end
 

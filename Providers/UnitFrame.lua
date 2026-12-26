@@ -31,6 +31,7 @@ function UnitFrameProvider.GetSubscriptions(cfg)
             { event = "UNIT_POWER_UPDATE", unit = "player" },
             { event = "UNIT_MAXPOWER", unit = "player" },
             { event = "UNIT_DISPLAYPOWER", unit = "player" },
+            { event = "UNIT_AURA", unit = "player" },
             { event = "UNIT_LEVEL", unit = "player" },
             { event = "UNIT_NAME_UPDATE", unit = "player" },
             { event = "UNIT_PORTRAIT_UPDATE", unit = "player" },
@@ -47,6 +48,7 @@ function UnitFrameProvider.GetSubscriptions(cfg)
             { event = "UNIT_POWER_UPDATE", unit = "target" },
             { event = "UNIT_MAXPOWER", unit = "target" },
             { event = "UNIT_DISPLAYPOWER", unit = "target" },
+            { event = "UNIT_AURA", unit = "target" },
             { event = "UNIT_LEVEL", unit = "target" },
             { event = "UNIT_NAME_UPDATE", unit = "target" },
             { event = "UNIT_PORTRAIT_UPDATE", unit = "target" },
@@ -93,6 +95,34 @@ local function GetAutoPowerColor(unit)
         return { info.r, info.g, info.b }
     end
     return { 0.85, 0.22, 0.18 }
+end
+
+local function CollectUnitAuras(unit, cfg)
+    local Compat = NS.Compat
+    local mode = cfg.auraFilterMode or "auto"
+    local maxCount = math.max(1, math.min(24, tonumber(cfg.auraMax) or 12))
+    local onlyMineDebuff = cfg.auraOnlyMine and true or false
+    local debuffFilter = onlyMineDebuff and "HARMFUL|PLAYER" or "HARMFUL"
+    local list = {}
+
+    if mode == "buffs" then
+        Compat.ScanUnitAurasForDisplay(unit, "HELPFUL", maxCount, list)
+    elseif mode == "debuffs" then
+        Compat.ScanUnitAurasForDisplay(unit, debuffFilter, maxCount, list)
+    elseif mode == "both" then
+        Compat.ScanUnitAurasForDisplay(unit, debuffFilter, maxCount, list)
+        if #list < maxCount then
+            Compat.ScanUnitAurasForDisplay(unit, "HELPFUL", maxCount, list)
+        end
+    else
+        if UnitCanAttack("player", unit) then
+            Compat.ScanUnitAurasForDisplay(unit, debuffFilter, maxCount, list)
+        else
+            Compat.ScanUnitAurasForDisplay(unit, "HELPFUL", maxCount, list)
+        end
+    end
+
+    return list
 end
 
 function UnitFrameProvider.Evaluate(cfg, state)
@@ -149,7 +179,6 @@ function UnitFrameProvider.Evaluate(cfg, state)
     elseif UnitHealthPercent then
         local ok, pct = pcall(UnitHealthPercent, unit, false, scale100)
         if ok and pct ~= nil then
-            -- 直接保留机密百分比，交由 C++ SetFormattedText 渲染
             state.hpPct = pct
         end
     end
@@ -171,6 +200,12 @@ function UnitFrameProvider.Evaluate(cfg, state)
         if ok and pct ~= nil then
             state.powerPct = pct
         end
+    end
+
+    if cfg.showAuras then
+        state.auras = CollectUnitAuras(unit, cfg)
+    else
+        state.auras = nil
     end
 end
 

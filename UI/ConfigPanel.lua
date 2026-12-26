@@ -50,6 +50,13 @@ local PORTRAIT_SIDE_OPTIONS = {
     { value = "right", label = "头像在右侧" },
 }
 
+local UF_AURA_MODE_OPTIONS = {
+    { value = "auto", label = "自动 (友方Buff / 敌方Debuff)" },
+    { value = "debuffs", label = "仅显示 Debuff (减益)" },
+    { value = "buffs", label = "仅显示 Buff (增益)" },
+    { value = "both", label = "Debuff 与 Buff 全显示" },
+}
+
 local SCRIPT_TEMPLATES = {
     {
         value = "usable",
@@ -1128,7 +1135,7 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
 
     header.title:SetText(titleText)
 
-    if groupCfg and sectionType ~= "unitframes" then
+    if groupCfg and sectionType ~= "unitframes" and sectionType ~= "castbars" then
         header.visTag:SetText(GetOptionLabel(NS.Conditions.VISIBILITY_OPTIONS, groupCfg.visibility or "always"))
     else
         header.visTag:SetText("")
@@ -1148,7 +1155,7 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
 
     header:SetScript("OnClick", function()
         HidePopups()
-        if groupCfg and sectionType ~= "unitframes" then
+        if groupCfg and sectionType ~= "unitframes" and sectionType ~= "castbars" then
             selectedId = groupCfg.id
             NS.Engine.SetPreview(nil, nil)
             ConfigPanel.RefreshAll()
@@ -1184,7 +1191,7 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
 
     local bodyHeight = 38
 
-    if sectionType == "unitframes" then
+    if sectionType == "unitframes" or sectionType == "castbars" then
         local rowH = 19
         local rowGap = 3
         for i = 1, #list do
@@ -1204,6 +1211,12 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
 
             if it.enabled == false then
                 row.barPreview:SetVertexColor(0.28, 0.28, 0.28, 0.7)
+            elseif sectionType == "castbars" then
+                if it.unit == "player" then
+                    row.barPreview:SetVertexColor(0.88, 0.68, 0.22, 0.85)
+                else
+                    row.barPreview:SetVertexColor(0.92, 0.45, 0.15, 0.85)
+                end
             elseif it.unit == "player" then
                 row.barPreview:SetVertexColor(0.76, 0.59, 0.40, 0.85)
             elseif it.unit == "target" then
@@ -1215,7 +1228,7 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
             local tags = ""
             if it.enabled == false then
                 tags = " [已关闭]"
-            else
+            elseif sectionType == "unitframes" then
                 if it.portraitMode == "class" then
                     tags = " [职业头像]"
                 elseif it.portraitMode == "3d" then
@@ -1224,7 +1237,7 @@ local function RenderCategorySection(container, y, titleText, groupId, groupCfg,
                     tags = " [无头像]"
                 end
             end
-            row.txt:SetText((it.name or "单位框体") .. tags)
+            row.txt:SetText((it.name or "组件") .. tags)
 
             row:SetScript("OnClick", function()
                 HidePopups()
@@ -1361,6 +1374,8 @@ function ConfigPanel.RefreshListOnly()
                 secType = "bars"
             elseif cfg.category == "unitframes" then
                 secType = "unitframes"
+            elseif cfg.category == "castbars" then
+                secType = "castbars"
             end
             y = RenderCategorySection(container, y, cfg.name or "分组", cfg.id, cfg, secType)
         end
@@ -1440,6 +1455,47 @@ local function RenderInspectorField(panel, item, field, y)
             end)
         end)
         pickBtn:SetPoint("LEFT", box, "RIGHT", 6, 0)
+        return y - 25
+
+    elseif field.type == "stepper" then
+        local minV = field.min or 1
+        local maxV = field.max or 100
+        local step = field.step or 1
+        local curV = tonumber(item[field.key]) or minV
+
+        local minusBtn = AcquireFlatBtn(panel, 24, 20, "-", function()
+            local nextV = math.max(minV, (tonumber(item[field.key]) or minV) - step)
+            if nextV ~= item[field.key] then
+                item[field.key] = nextV
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshInspector()
+            end
+        end)
+        minusBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", ctrlX, y + 4)
+
+        local box = AcquireInspInput(panel, 54, 20, tostring(curV), nil, function(val)
+            local num = tonumber(val)
+            if num then
+                num = math.max(minV, math.min(maxV, math.floor(num + 0.5)))
+                if num ~= item[field.key] then
+                    item[field.key] = num
+                    NS.Engine.RebuildAll()
+                    ConfigPanel.RefreshInspector()
+                end
+            end
+        end)
+        box:SetPoint("LEFT", minusBtn, "RIGHT", 4, 0)
+
+        local plusBtn = AcquireFlatBtn(panel, 24, 20, "+", function()
+            local nextV = math.min(maxV, (tonumber(item[field.key]) or minV) + step)
+            if nextV ~= item[field.key] then
+                item[field.key] = nextV
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshInspector()
+            end
+        end)
+        plusBtn:SetPoint("LEFT", box, "RIGHT", 4, 0)
+
         return y - 25
 
     elseif field.type == "select" then
@@ -1811,9 +1867,7 @@ function ConfigPanel.RefreshInspector()
 
         y = RenderSectionDivider(panel, y, "基础设置")
         y = RenderInspectorField(panel, item, { key = "enabled", label = "启用此单位框体 (支持左键选中/右键菜单)", type = "checkbox" }, y)
-        if item.unit == "player" or item.unit == "target" then
-            y = RenderInspectorField(panel, item, { key = "hideBlizzard", label = "隐藏暴雪原生对应头像框体", type = "checkbox" }, y)
-        end
+        y = RenderInspectorField(panel, item, { key = "hideBlizzard", label = "隐藏系统默认头像框体", type = "checkbox" }, y)
         y = RenderInspectorField(panel, item, { key = "visibility", label = "显示时机", type = "select", options = NS.Conditions.VISIBILITY_OPTIONS }, y)
 
         y = RenderSectionDivider(panel, y, "头像与材质外观")
@@ -1832,10 +1886,51 @@ function ConfigPanel.RefreshInspector()
             y = RenderInspectorField(panel, item, { key = "powerRatio", label = "能量条占比%", type = "number" }, y)
         end
 
+        y = RenderSectionDivider(panel, y, "下侧光环 (Buff / Debuff)")
+     y = RenderInspectorField(panel, item, { key = "showAuras", label = "在框体下侧显示 Buff / Debuff", type = "checkbox" }, y)
+     if item.showAuras then
+         y = RenderInspectorField(panel, item, { key = "auraFilterMode", label = "光环类型", type = "select", options = UF_AURA_MODE_OPTIONS }, y)
+         if item.auraFilterMode ~= "buffs" then
+             y = RenderInspectorField(panel, item, { key = "auraOnlyMine", label = "仅显示自己施放的 Debuff", type = "checkbox" }, y)
+         end
+         y = RenderInspectorField(panel, item, { key = "auraShowTimer", label = "显示光环倒计时数字", type = "checkbox" }, y)
+         y = RenderInspectorField(panel, item, { key = "auraSize", label = "光环图标大小", type = "stepper", min = 10, max = 36, step = 1 }, y)
+         y = RenderInspectorField(panel, item, { key = "auraFontSize", label = "光环文字大小", type = "stepper", min = 6, max = 14, step = 1 }, y)
+         y = RenderInspectorField(panel, item, { key = "auraMax", label = "最大数量", type = "stepper", min = 1, max = 24, step = 1 }, y)
+     end
+
         y = RenderSectionDivider(panel, y, "文字与坐标")
         y = RenderInspectorField(panel, item, { key = "showNameLevel", label = "顶部显示单位名字与等级", type = "checkbox" }, y)
         y = RenderInspectorField(panel, item, { key = "showPercent", label = "左侧显示百分比 (100%)", type = "checkbox" }, y)
         y = RenderInspectorField(panel, item, { key = "showValue", label = "右侧显示当前值与最大值", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "x", label = "X 坐标", type = "number" }, y)
+        y = RenderInspectorField(panel, item, { key = "y", label = "Y 坐标", type = "number" }, y)
+
+    elseif item.kind == "castbar" then
+        local head = AcquireInspText(panel, "GameFontNormal", item.name or "施法条")
+        head:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, y)
+
+        local expBtn = AcquireFlatBtn(panel, 68, 20, "导出此项", function()
+            local str = NS.Database.ExportItem(item.id)
+            if str then
+                ShowIOModal("导出施法条: " .. (item.name or ""), str, false)
+            end
+        end)
+        expBtn:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, y + 3)
+        y = y - 26
+
+        y = RenderSectionDivider(panel, y, "基础设置")
+        y = RenderInspectorField(panel, item, { key = "enabled", label = "启用此施法条", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "hideBlizzard", label = "隐藏系统默认施法条", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "showIcon", label = "左侧显示法术图标", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "showSpellName", label = "显示法术名称 (不可打断带[锁])", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "showTimer", label = "右侧显示剩余读条时间", type = "checkbox" }, y)
+
+        y = RenderSectionDivider(panel, y, "外观与坐标")
+        y = RenderInspectorField(panel, item, { key = "barTexture", label = "条体材质", type = "select", options = NS.Compat.BAR_TEXTURE_OPTIONS }, y)
+        y = RenderInspectorField(panel, item, { key = "bgAlpha", label = "背景透明度%", type = "number" }, y)
+        y = RenderInspectorField(panel, item, { key = "width", label = "总宽度", type = "number" }, y)
+        y = RenderInspectorField(panel, item, { key = "height", label = "总高度", type = "number" }, y)
         y = RenderInspectorField(panel, item, { key = "x", label = "X 坐标", type = "number" }, y)
         y = RenderInspectorField(panel, item, { key = "y", label = "Y 坐标", type = "number" }, y)
 
@@ -1924,6 +2019,9 @@ function ConfigPanel.RefreshInspector()
 
         y = RenderSectionDivider(panel, y, "样式与定位")
         y = RenderInspectorField(panel, item, { key = "barStyle", label = "条体样式", type = "select", options = BAR_STYLE_OPTIONS }, y)
+        y = RenderInspectorField(panel, item, { key = "barTexture", label = "条体材质", type = "select", options = NS.Compat.BAR_TEXTURE_OPTIONS }, y)
+        y = RenderInspectorField(panel, item, { key = "barColor", label = "条体颜色", type = "select", options = NS.Compat.BAR_COLOR_OPTIONS }, y)
+        y = RenderInspectorField(panel, item, { key = "bgAlpha", label = "背景透明度%", type = "number" }, y)
 
         if item.barStyle == "segmented" then
             y = RenderInspectorField(panel, item, { key = "segments", label = "分段格数", type = "number" }, y)
