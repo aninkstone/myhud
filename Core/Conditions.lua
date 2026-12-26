@@ -148,7 +148,6 @@ function Conditions.GetSubscriptions(cfg)
     return subs
 end
 
--- 返回值：kind ("bool" | "secret"), value (boolean | secretAlpha)
 local function EvaluateSingleRule(rule, idx, cfg, frame)
     local Compat = NS.Compat
     local t = rule.type
@@ -194,13 +193,18 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
 
         local isUp = false
         local stacks = 0
+        local isSecret = false
         if t == "player_buff" then
-            isUp, stacks = Compat.IsBuffUp(auraName, "player", false)
+            isUp, stacks, _, isSecret = Compat.IsBuffUp(auraName, "player", false)
         else
             if not Compat.HasAttackableTarget() then
                 return "bool", false
             end
-            isUp, stacks = Compat.IsDebuffUp(auraName, "target", false)
+            isUp, stacks, _, isSecret = Compat.IsDebuffUp(auraName, "target", false)
+        end
+
+        if isSecret then
+            return "bool", false
         end
 
         local op = rule.op or "has"

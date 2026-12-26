@@ -280,10 +280,31 @@ function Compat.GetSpellUsable(spellInput)
     return isUsable, notEnoughMana, false
 end
 
+local cachedCdReadyCurve = nil
+
+function Compat.GetCooldownReadyCurve()
+    if cachedCdReadyCurve then
+        return cachedCdReadyCurve
+    end
+
+    if not C_CurveUtil or not C_CurveUtil.CreateCurve or not Enum or not Enum.LuaCurveType then
+        return nil
+    end
+
+    local curve = C_CurveUtil.CreateCurve()
+    curve:SetType(Enum.LuaCurveType.Step)
+    curve:AddPoint(0.0, 1)
+    curve:AddPoint(0.05, 1)
+    curve:AddPoint(0.06, 0)
+    curve:AddPoint(3600.0, 0)
+    cachedCdReadyCurve = curve
+    return cachedCdReadyCurve
+end
+
 function Compat.GetSpellCooldownInfo(spellInput)
     local key = Compat.NormalizeSpellInput(spellInput)
     if not key then
-        return nil, 0, 0, false
+        return nil, 0, 0, false, false, nil
     end
 
     local durationObj = nil
@@ -304,13 +325,29 @@ function Compat.GetSpellCooldownInfo(spellInput)
     end
 
     local isOnCD = false
-    if not Compat.IsSecret(startTime) and not Compat.IsSecret(duration) then
+    local isSecretCD = false
+    local cdReadyAlpha = nil
+
+    if Compat.IsSecret(startTime) or Compat.IsSecret(duration) then
+        isSecretCD = true
+        if durationObj and durationObj.EvaluateRemainingDuration then
+            local readyCurve = Compat.GetCooldownReadyCurve()
+            if readyCurve then
+                local ok, alpha = pcall(durationObj.EvaluateRemainingDuration, durationObj, readyCurve)
+                if ok and alpha ~= nil then
+                    cdReadyAlpha = alpha
+                end
+            end
+        end
+    else
         if startTime and duration and startTime > 0 and duration > 1.5 then
-            isOnCD = true
+            if (startTime + duration) > GetTime() then
+                isOnCD = true
+            end
         end
     end
 
-    return durationObj, startTime, duration, isOnCD
+    return durationObj, startTime, duration, isOnCD, isSecretCD, cdReadyAlpha
 end
 
 function Compat.GetSpellCharges(spellInput)
@@ -339,10 +376,73 @@ function Compat.GetSpellCharges(spellInput)
     return currentCharges, maxCharges, false
 end
 
+function Compat.ResolveSpellID(spellInput)
+    local key = Compat.NormalizeSpellInput(spellInput)
+    if not key then
+        return nil
+    end
+
+    if type(key) == "number" then
+        return key
+    end
+
+    if C_Spell and C_Spell.GetSpellIDForSpellIdentifier then
+        local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, key)
+        if ok and id and not Compat.IsSecret(id) then
+            return id
+        end
+    end
+
+    if C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, key)
+        if ok and info and info.spellID and not Compat.IsSecret(info.spellID) then
+            return info.spellID
+        end
+    end
+
+    return nil
+end
+
+local function PackAuraData(unit, data)
+    local durationObj = nil
+    if data.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraDuration then
+        local okDur, obj = pcall(C_UnitAuras.GetAuraDuration, unit, data.auraInstanceID)
+        if okDur then
+            durationObj = obj
+        end
+    end
+
+    local countText = ""
+    if data.applications ~= nil then
+        if not Compat.IsSecret(data.applications) then
+            if data.applications > 0 then
+                countText = tostring(data.applications)
+            end
+        elseif data.auraInstanceID and C_UnitAuras and C_UnitAuras.GetAuraApplicationDisplayCount then
+            local okCnt, cntStr = pcall(C_UnitAuras.GetAuraApplicationDisplayCount, unit, data.auraInstanceID, 1, 99)
+            if okCnt and cntStr then
+                countText = cntStr
+            end
+        end
+    end
+
+    return {
+        name = data.name,
+        icon = data.icon,
+        stacks = data.applications,
+        countText = countText,
+        duration = data.duration,
+        expirationTime = data.expirationTime,
+        durationObj = durationObj,
+        spellId = data.spellId,
+        auraInstanceID = data.auraInstanceID,
+    }
+end
+
 function Compat.FindUnitAura(unit, spellInput, filter, onlyMine)
     local key = Compat.NormalizeSpellInput(spellInput)
     if not key or not unit or not UnitExists(unit) then
-        return nil
+        return nil, false
     end
 
     local auraFilter = filter or "HELPFUL"
@@ -350,38 +450,65 @@ function Compat.FindUnitAura(unit, spellInput, filter, onlyMine)
         auraFilter = auraFilter .. "|PLAYER"
     end
 
+    local sawSecret = false
+
+    -- 1. 优先尝试玩家定点 SpellID 查询（避开 GetAuraDataByIndex 遍历限制）
+    if unit == "player" and (not filter or filter == "HELPFUL") and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+        local spellID = Compat.ResolveSpellID(key)
+        if spellID then
+            local ok, data = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+            if ok and data then
+                return PackAuraData(unit, data), false
+            elseif not ok then
+                sawSecret = true
+            end
+        end
+    end
+
+    -- 2. 其次尝试按光环名称定点查询
+    if type(key) == "string" and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+        local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, key, auraFilter)
+        if ok and data then
+            return PackAuraData(unit, data), false
+        elseif not ok then
+            sawSecret = true
+        end
+    end
+
+    -- 3. 常规索引遍历
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
             local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, auraFilter)
-            if not ok or not data then
+            if not ok then
+                return nil, true
+            end
+            if not data then
                 break
             end
 
             local matched = false
             if type(key) == "number" then
-                if not Compat.IsSecret(data.spellId) and data.spellId == key then
+                if Compat.IsSecret(data.spellId) then
+                    sawSecret = true
+                elseif data.spellId == key then
                     matched = true
                 end
             else
-                if not Compat.IsSecret(data.name) and data.name == key then
+                if Compat.IsSecret(data.name) then
+                    sawSecret = true
+                elseif data.name == key then
                     matched = true
                 end
             end
 
             if matched then
-                return {
-                    name = data.name,
-                    icon = data.icon,
-                    stacks = data.applications,
-                    duration = data.duration,
-                    expirationTime = data.expirationTime,
-                    spellId = data.spellId,
-                }
+                return PackAuraData(unit, data), false
             end
         end
-        return nil
+        return nil, sawSecret
     end
 
+    -- 4. 怀旧服旧版 API 降级
     if UnitAura then
         for i = 1, 40 do
             local name, icon, count, _, duration, expirationTime, _, _, _, spellId = UnitAura(unit, i, auraFilter)
@@ -405,15 +532,17 @@ function Compat.FindUnitAura(unit, spellInput, filter, onlyMine)
                     name = name,
                     icon = icon,
                     stacks = count,
+                    countText = (count and count > 0) and tostring(count) or "",
                     duration = duration,
                     expirationTime = expirationTime,
+                    durationObj = nil,
                     spellId = spellId,
-                }
+                }, false
             end
         end
     end
 
-    return nil
+    return nil, sawSecret
 end
 
 function Compat.ScanUnitAuras(unit, filter)
@@ -572,9 +701,9 @@ function Compat.IsSpellInRange(spellInput, unit)
 end
 
 function Compat.IsBuffUp(spellInput, unit, onlyMine)
-    local aura = Compat.FindUnitAura(unit or "player", spellInput, "HELPFUL", onlyMine)
+    local aura, isSecret = Compat.FindUnitAura(unit or "player", spellInput, "HELPFUL", onlyMine)
     if not aura then
-        return false, 0, 0
+        return false, 0, 0, isSecret
     end
     local stacks = (aura.stacks and not Compat.IsSecret(aura.stacks)) and aura.stacks or 1
     if stacks == 0 then
@@ -584,13 +713,13 @@ function Compat.IsBuffUp(spellInput, unit, onlyMine)
     if aura.expirationTime and not Compat.IsSecret(aura.expirationTime) and aura.expirationTime > 0 then
         remain = math.max(0, aura.expirationTime - GetTime())
     end
-    return true, stacks, remain
+    return true, stacks, remain, false
 end
 
 function Compat.IsDebuffUp(spellInput, unit, onlyMine)
-    local aura = Compat.FindUnitAura(unit or "target", spellInput, "HARMFUL", onlyMine)
+    local aura, isSecret = Compat.FindUnitAura(unit or "target", spellInput, "HARMFUL", onlyMine)
     if not aura then
-        return false, 0, 0
+        return false, 0, 0, isSecret
     end
     local stacks = (aura.stacks and not Compat.IsSecret(aura.stacks)) and aura.stacks or 1
     if stacks == 0 then
@@ -600,7 +729,7 @@ function Compat.IsDebuffUp(spellInput, unit, onlyMine)
     if aura.expirationTime and not Compat.IsSecret(aura.expirationTime) and aura.expirationTime > 0 then
         remain = math.max(0, aura.expirationTime - GetTime())
     end
-    return true, stacks, remain
+    return true, stacks, remain, false
 end
 
 function Compat.GetHealthPercent(unit)

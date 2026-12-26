@@ -23,10 +23,12 @@ function SpellProvider.Evaluate(cfg, state)
 
     state.active = true
     state.outerAlpha = 1
+    state.cdAlpha = 1
     state.innerAlpha = 1
+    state.glowAlpha = 1
     state.icon = Compat.GetSpellIcon(spell)
 
-    local durationObj, startTime, duration, isOnCD = Compat.GetSpellCooldownInfo(spell)
+    local durationObj, startTime, duration, isOnCD, isSecretCD, cdReadyAlpha = Compat.GetSpellCooldownInfo(spell)
     state.durationObj = durationObj
     state.startTime = startTime
     state.duration = duration
@@ -43,7 +45,20 @@ function SpellProvider.Evaluate(cfg, state)
         if not isOnCD or hasChargeAvailable then
             state.desaturate = false
             state.highlight = true
+            if isSecretCD and not hasChargeAvailable then
+                if cdReadyAlpha ~= nil then
+                    state.glowAlpha = cdReadyAlpha
+                    if cfg.inactiveBehavior == "hide" then
+                        state.cdAlpha = cdReadyAlpha
+                    end
+                else
+                    state.highlight = false
+                end
+            end
         else
+            if cfg.inactiveBehavior == "hide" then
+                state.active = false
+            end
             state.desaturate = true
             state.highlight = false
         end
@@ -60,7 +75,20 @@ function SpellProvider.Evaluate(cfg, state)
     if isUsable and not notEnoughMana and (not isOnCD or hasChargeAvailable) then
         state.desaturate = false
         state.highlight = true
+        if isSecretCD and not hasChargeAvailable then
+            if cdReadyAlpha ~= nil then
+                state.glowAlpha = cdReadyAlpha
+                if cfg.inactiveBehavior == "hide" then
+                    state.cdAlpha = cdReadyAlpha
+                end
+            else
+                state.highlight = false
+            end
+        end
     else
+        if cfg.inactiveBehavior == "hide" then
+            state.active = false
+        end
         state.desaturate = true
         state.highlight = false
     end

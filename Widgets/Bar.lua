@@ -34,12 +34,50 @@ local function CreateFlatSheen(statusBar)
     return sheen
 end
 
-local function PositionBarText(bar, orientation, width)
+local function UpdateBarIconAndText(bar, cfg, state, orientation, width, height)
+    local iconPos = cfg.iconPosition or "none"
+    local isVertical = (orientation == "VERTICAL")
+
+    if iconPos == "start" or iconPos == "end" then
+        local iconSize = isVertical and math.max(18, math.min(34, width)) or math.max(16, math.min(34, height))
+        bar.iconBox:SetSize(iconSize, iconSize)
+        bar.iconTex:SetTexture(state.icon or 134400)
+        bar.iconBox:ClearAllPoints()
+
+        if isVertical then
+            if iconPos == "start" then
+                bar.iconBox:SetPoint("TOP", bar, "BOTTOM", 0, -3)
+            else
+                bar.iconBox:SetPoint("BOTTOM", bar, "TOP", 0, 3)
+            end
+        else
+            if iconPos == "start" then
+                bar.iconBox:SetPoint("RIGHT", bar, "LEFT", -3, 0)
+            else
+                bar.iconBox:SetPoint("LEFT", bar, "RIGHT", 3, 0)
+            end
+        end
+        bar.iconBox:Show()
+    else
+        bar.iconBox:Hide()
+    end
+
     bar.valueText:ClearAllPoints()
-    if orientation == "VERTICAL" and width < 48 then
-        bar.valueText:SetPoint("TOP", bar, "BOTTOM", 0, -4)
+    if isVertical and width < 48 then
+        if iconPos == "start" then
+            bar.valueText:SetPoint("TOP", bar.iconBox, "BOTTOM", 0, -3)
+        else
+            bar.valueText:SetPoint("TOP", bar, "BOTTOM", 0, -4)
+        end
     else
         bar.valueText:SetPoint("CENTER", bar.textLayer, "CENTER", 0, 0)
+    end
+
+    bar.editTitle:ClearAllPoints()
+    if isVertical and iconPos == "end" then
+        bar.editTitle:SetPoint("BOTTOM", bar.iconBox, "TOP", 0, 4)
+    else
+        bar.editTitle:SetPoint("BOTTOM", bar, "TOP", 0, 3)
     end
 end
 
@@ -220,6 +258,16 @@ function BarWidget.Create(parent, cfg)
     bar.bg = bg
     bar.sheen = CreateFlatSheen(bar)
 
+    local iconBox = CreateFrame("Frame", nil, bar)
+    iconBox:SetSize(18, 18)
+    Compat.CreateBorder(iconBox, 0, 0, 0, 0.95)
+    local iconTex = iconBox:CreateTexture(nil, "ARTWORK")
+    iconTex:SetAllPoints(iconBox)
+    iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    iconBox:Hide()
+    bar.iconBox = iconBox
+    bar.iconTex = iconTex
+
     local segContainer = CreateFrame("Frame", nil, bar)
     segContainer:SetAllPoints(bar)
     segContainer:SetFrameLevel(bar:GetFrameLevel() + 2)
@@ -308,6 +356,7 @@ function BarWidget.Reset(bar, cfg)
     bar.bg:Show()
     bar.borderBg:Show()
     bar.sheen:Hide()
+    bar.iconBox:Hide()
     bar.segContainer:Hide()
     bar.divLayer:Hide()
     bar.valueText:SetText("")
@@ -334,7 +383,7 @@ function BarWidget.ApplyState(bar, state, isEditMode)
     bar:SetSize(width, height)
     bar:SetOrientation(orientation)
     bar:SetStatusBarTexture(barTex)
-    PositionBarText(bar, orientation, width)
+    UpdateBarIconAndText(bar, cfg, state, orientation, width, height)
 
     if state.active or isEditMode then
         bar:Show()
@@ -380,6 +429,44 @@ function BarWidget.ApplyState(bar, state, isEditMode)
                 bar.timerDriver:Show()
             else
                 bar.timerDriver:Hide()
+            end
+        elseif state.durationObj and bar.SetTimerDuration then
+            bar.timerDriver:Hide()
+            bar._expTime = nil
+            bar._duration = nil
+            local c = state.color or { 0.95, 0.76, 0.22 }
+
+            if isSegmented then
+                bar:SetMinMaxValues(0, 1)
+                bar:SetValue(0)
+                bar.bg:Hide()
+                bar.divLayer:Hide()
+                bar.segContainer:Show()
+                for i = 1, segments do
+                    local sb = bar.segBars[i]
+                    if sb then
+                        sb:SetStatusBarColor(c[1], c[2], c[3])
+                        if sb.SetTimerDuration then
+                            pcall(sb.SetTimerDuration, sb, state.durationObj)
+                        else
+                            sb:SetValue(1)
+                        end
+                    end
+                end
+            else
+                bar.segContainer:Hide()
+                bar.divLayer:Hide()
+                bar.bg:Show()
+                bar.bg:SetColorTexture(c[1] * 0.24, c[2] * 0.24, c[3] * 0.24, bgAlpha)
+                bar:SetStatusBarColor(c[1], c[2], c[3])
+                pcall(bar.SetTimerDuration, bar, state.durationObj)
+            end
+
+            if cfg.showText and state.countText and state.countText ~= "" then
+                bar.valueText:SetText(state.countText)
+                bar.valueText:Show()
+            else
+                bar.valueText:Hide()
             end
         else
             bar.timerDriver:Hide()
@@ -428,6 +515,7 @@ end
 
 function BarWidget.Destroy(bar)
     bar.timerDriver:Hide()
+    bar.iconBox:Hide()
     bar._expTime = nil
     bar._duration = nil
     bar:Hide()

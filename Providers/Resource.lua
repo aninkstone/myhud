@@ -78,12 +78,14 @@ function ResourceProvider.Evaluate(cfg, state)
         state.active = true
         state.value = UnitHealth("player")
         state.maxValue = UnitHealthMax("player")
+        state.icon = 135920
         autoColor = { 0.2, 0.85, 0.25 }
     elseif resType == "player_power" or resType == "player_rage" then
         local powerType = UnitPowerType("player")
         state.active = true
         state.value = UnitPower("player", powerType)
         state.maxValue = UnitPowerMax("player", powerType)
+        state.icon = 132333
         autoColor = GetPrimaryPowerColor()
     elseif resType == "target_health" then
         if UnitExists("target") then
@@ -95,6 +97,7 @@ function ResourceProvider.Evaluate(cfg, state)
             state.value = 0
             state.maxValue = 1
         end
+        state.icon = 132154
         autoColor = { 0.85, 0.2, 0.2 }
     elseif resType == "pet_health" then
         if UnitExists("pet") then
@@ -106,6 +109,7 @@ function ResourceProvider.Evaluate(cfg, state)
             state.value = 0
             state.maxValue = 1
         end
+        state.icon = 132161
         autoColor = { 0.25, 0.78, 0.75 }
     end
 

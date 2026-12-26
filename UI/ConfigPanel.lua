@@ -46,6 +46,12 @@ local PORTRAIT_MODE_OPTIONS = {
     { value = "3d", label = "3D 动态头像" },
 }
 
+local BAR_ICON_POS_OPTIONS = {
+    { value = "none", label = "不显示图标" },
+    { value = "start", label = "起始端 (左 / 下)" },
+    { value = "end", label = "末端 (右 / 上)" },
+}
+
 local PORTRAIT_SIDE_OPTIONS = {
     { value = "left", label = "头像在左侧" },
     { value = "right", label = "头像在右侧" },
@@ -2034,6 +2040,7 @@ function ConfigPanel.RefreshInspector()
 
         y = RenderSectionDivider(panel, y, "样式与定位")
         y = RenderInspectorField(panel, item, { key = "barStyle", label = "条体样式", type = "select", options = BAR_STYLE_OPTIONS }, y)
+        y = RenderInspectorField(panel, item, { key = "iconPosition", label = "技能图标位置", type = "select", options = BAR_ICON_POS_OPTIONS }, y)
         y = RenderInspectorField(panel, item, { key = "barTexture", label = "条体材质", type = "select", options = NS.Compat.BAR_TEXTURE_OPTIONS }, y)
         y = RenderInspectorField(panel, item, { key = "barColor", label = "条体颜色", type = "select", options = NS.Compat.BAR_COLOR_OPTIONS }, y)
         y = RenderInspectorField(panel, item, { key = "bgAlpha", label = "背景透明度%", type = "number" }, y)
@@ -2273,6 +2280,30 @@ function ConfigPanel.Toggle()
 end
 
 SLASH_MYHUD1 = "/mwh"
-SlashCmdList["MYHUD"] = function()
+SlashCmdList["MYHUD"] = function(msg)
+    local cmd, arg = string.match(msg or "", "^(%S+)%s*(.-)$")
+    if cmd == "test" then
+        local spellName = (arg and arg ~= "") and arg or "盾牌格挡"
+        local sid = NS.Compat.ResolveSpellID(spellName)
+        print("|cff33ff99MyHUD 诊断:|r 查询=" .. tostring(spellName) .. ", SpellID=" .. tostring(sid) .. ", 战斗中=" .. tostring(UnitAffectingCombat("player")))
+
+        if sid and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+            local ok, data = pcall(C_UnitAuras.GetPlayerAuraBySpellID, sid)
+            print("  GetPlayerAuraBySpellID: ok=" .. tostring(ok) .. ", found=" .. tostring(data ~= nil))
+        end
+
+        if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", spellName, "HELPFUL|PLAYER")
+            print("  GetAuraDataBySpellName: ok=" .. tostring(ok) .. ", found=" .. tostring(data ~= nil))
+        end
+
+        local aura, isSecret = NS.Compat.FindUnitAura("player", spellName, "HELPFUL", true)
+        print("  FindUnitAura: found=" .. tostring(aura ~= nil) .. ", isSecret=" .. tostring(isSecret))
+        if aura then
+            print("  stacks=" .. tostring(aura.stacks) .. ", countText=" .. tostring(aura.countText) .. ", hasDurObj=" .. tostring(aura.durationObj ~= nil))
+        end
+        return
+    end
+
     ConfigPanel.Toggle()
 end

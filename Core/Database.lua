@@ -3,7 +3,7 @@ local _, NS = ...
 local Database = {}
 NS.Database = Database
 
-local SCHEMA_VERSION = 13
+local SCHEMA_VERSION = 15
 local activeProfileKey = "DEFAULT"
 local activeProfileName = "默认"
 local activeClassFile = "WARRIOR"
@@ -49,6 +49,9 @@ local function EnsureBarDefaults(it)
     if it.segmentGap == nil then
         it.segmentGap = 2
     end
+    if it.iconPosition == nil then
+        it.iconPosition = "none"
+    end
     if it.auraTarget == nil then
         it.auraTarget = "player_buff"
     end
@@ -60,6 +63,9 @@ local function EnsureBarDefaults(it)
     end
     if it.barMode == nil then
         it.barMode = "duration_stacks"
+    end
+    if it.fallbackDuration == nil then
+        it.fallbackDuration = 6
     end
     if it.barColor == nil then
         it.barColor = (it.provider == "aura_bar") and "gold" or "auto"

@@ -223,10 +223,16 @@ function Engine.ApplyGroupLayout(groupFrame)
     groupFrame:SetPoint(anchor, UIParent, "CENTER", cfg.x or 0, cfg.y or 0)
 
     local children = {}
-    for i = 1, #rawChildren do
-        local child = rawChildren[i]
-        if isEditMode or not cfg.dynamicLayout or child:IsShown() then
-            table.insert(children, child)
+    if isEditMode or not cfg.dynamicLayout then
+        for i = 1, #rawChildren do
+            table.insert(children, rawChildren[i])
+        end
+    else
+        for i = 1, #rawChildren do
+            local child = rawChildren[i]
+            if child:IsShown() then
+                table.insert(children, child)
+            end
         end
     end
 
@@ -277,7 +283,6 @@ function Engine.ApplyGroupLayout(groupFrame)
                 offsetX = offsetX + w + spacing
             end
         end
-
     elseif layout == "grow_up" or layout == "grow_down" or layout == "vertical" then
         local maxW = 0
         local totalH = 0
@@ -319,7 +324,6 @@ function Engine.ApplyGroupLayout(groupFrame)
                 offsetY = offsetY - h - spacing
             end
         end
-
     else
         groupFrame:SetSize(32, 32)
         for i = 1, count do
@@ -371,6 +375,14 @@ local function ClearRuntime()
             frame._compiledSource = nil
             frame._compiledFn = nil
             frame._compileError = nil
+            frame._localDuration = nil
+            frame._localExpTime = nil
+            frame._localStacks = nil
+            frame._trackedAuraID = nil
+            frame._pendingCastTime = nil
+            frame._bindTime = nil
+            frame._recentAuraID = nil
+            frame._recentAuraTime = nil
             if kind then
                 if not widgetPools[kind] then
                     widgetPools[kind] = {}
@@ -384,7 +396,7 @@ local function ClearRuntime()
     groupFramesMap = {}
 end
 
-local function EvaluateInstance(frame)
+local function EvaluateInstance(frame, event, ...)
     local provider = frame.providerDef
     local widget = frame.widgetDef
     local cfg = frame.cfg
@@ -408,7 +420,7 @@ local function EvaluateInstance(frame)
         return
     end
 
-    provider.Evaluate(cfg, state, frame)
+    provider.Evaluate(cfg, state, frame, event, ...)
 
     if cfg.kind == "icon" and type(cfg.conditions) == "table" and #cfg.conditions > 0 then
         local condPassed = NS.Conditions.Evaluate(cfg, state, frame)
@@ -448,6 +460,12 @@ local function EvaluateInstance(frame)
     end
 end
 
+function Engine.EvaluateFrame(frame)
+    if frame and frame.cfg then
+        EvaluateInstance(frame)
+    end
+end
+
 rangeTicker:SetScript("OnUpdate", function(self, dt)
     self._elapsed = self._elapsed + dt
     if self._elapsed < 0.10 then
@@ -478,8 +496,8 @@ local function UpdateGroupVisibilities()
 end
 
 local function SubscribeProviderEvents(wFrame, providerDef, cfg)
-    local callback = function()
-        EvaluateInstance(wFrame)
+    local callback = function(event, ...)
+        EvaluateInstance(wFrame, event, ...)
     end
 
     local subscribed = {}

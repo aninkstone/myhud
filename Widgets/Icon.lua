@@ -9,10 +9,12 @@ function IconWidget.Create(parent, cfg)
     local outerFrame = CreateFrame("Frame", nil, parent)
     outerFrame:SetSize(size, size)
 
-    -- 独立居中尺寸定位，确保缩放与位移动画丝滑不畸变
-    local innerFrame = CreateFrame("Frame", nil, outerFrame)
+    local cdFrame = CreateFrame("Frame", nil, outerFrame)
+    cdFrame:SetAllPoints(outerFrame)
+
+    local innerFrame = CreateFrame("Frame", nil, cdFrame)
     innerFrame:SetSize(size, size)
-    innerFrame:SetPoint("CENTER", outerFrame, "CENTER", 0, 0)
+    innerFrame:SetPoint("CENTER", cdFrame, "CENTER", 0, 0)
     Compat.CreateBorder(innerFrame, 0, 0, 0, 0.9)
 
     local icon = innerFrame:CreateTexture(nil, "ARTWORK")
@@ -23,6 +25,11 @@ function IconWidget.Create(parent, cfg)
     local cd = CreateFrame("Cooldown", nil, innerFrame, "CooldownFrameTemplate")
     cd:SetAllPoints(innerFrame)
     cd:SetDrawEdge(false)
+    cd:SetScript("OnCooldownDone", function()
+        if outerFrame.cfg and NS.Engine and NS.Engine.EvaluateFrame then
+            NS.Engine.EvaluateFrame(outerFrame)
+        end
+    end)
     innerFrame.cooldown = cd
 
     local countText = innerFrame:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
@@ -36,9 +43,15 @@ function IconWidget.Create(parent, cfg)
     label:SetText(cfg.label or "")
     innerFrame.label = label
 
-    Compat.AttachGlowSuite(innerFrame)
+    local glowHolder = CreateFrame("Frame", nil, innerFrame)
+    glowHolder:SetAllPoints(innerFrame)
+    glowHolder:SetFrameLevel(innerFrame:GetFrameLevel() + 2)
+    Compat.AttachGlowSuite(glowHolder)
+    innerFrame.glowHolder = glowHolder
+
     Compat.AttachMotionSuite(innerFrame)
 
+    outerFrame.cdFrame = cdFrame
     outerFrame.inner = innerFrame
     outerFrame._wasHighlighted = false
     return outerFrame
@@ -46,42 +59,53 @@ end
 
 function IconWidget.Reset(outerFrame, cfg)
     local size = cfg.size or 40
+    local cdFrame = outerFrame.cdFrame
     local inner = outerFrame.inner
 
     outerFrame:SetSize(size, size)
     outerFrame:SetAlpha(1)
     outerFrame._wasHighlighted = false
 
+    cdFrame:SetAlpha(1)
+
     inner:SetScale(1)
     inner:SetSize(size, size)
     inner:ClearAllPoints()
-    inner:SetPoint("CENTER", outerFrame, "CENTER", 0, 0)
+    inner:SetPoint("CENTER", cdFrame, "CENTER", 0, 0)
     inner:SetAlpha(1)
+    inner.glowHolder:SetAlpha(1)
     inner.label:SetText(cfg.label or "")
     inner.countText:SetText("")
     inner.countText:Hide()
     inner.cooldown:Clear()
     inner.icon:SetDesaturated(false)
     inner.icon:SetVertexColor(1, 1, 1)
+    NS.Compat.SetAlertEffects(inner.glowHolder, "none", "none")
     NS.Compat.SetAlertEffects(inner, "none", "none")
 end
 
 function IconWidget.ApplyState(outerFrame, state, isEditMode, forcePreview)
     local Compat = NS.Compat
     local cfg = outerFrame.cfg
+    local cdFrame = outerFrame.cdFrame
     local inner = outerFrame.inner
 
     if isEditMode then
         outerFrame:Show()
         outerFrame:SetAlpha(1)
+        cdFrame:SetAlpha(1)
         inner:SetAlpha(1)
+        inner.glowHolder:SetAlpha(1)
     else
         if state.active then
             outerFrame:Show()
             outerFrame:SetAlpha(state.outerAlpha ~= nil and state.outerAlpha or 1)
+            cdFrame:SetAlpha(state.cdAlpha ~= nil and state.cdAlpha or 1)
             inner:SetAlpha(state.innerAlpha ~= nil and state.innerAlpha or 1)
+            inner.glowHolder:SetAlpha(state.glowAlpha ~= nil and state.glowAlpha or 1)
         else
             outerFrame._wasHighlighted = false
+            Compat.SetAlertEffects(inner.glowHolder, "none", "none")
             Compat.SetAlertEffects(inner, "none", "none")
             outerFrame:Hide()
             return
@@ -136,7 +160,12 @@ function IconWidget.ApplyState(outerFrame, state, isEditMode, forcePreview)
         motionStyle = cfg.motionStyle or (cfg.shake and "shake_h" or "none")
     end
 
-    Compat.SetAlertEffects(inner, glowStyle, motionStyle)
+    if forcePreview then
+        inner.glowHolder:SetAlpha(1)
+    end
+
+    Compat.SetAlertEffects(inner.glowHolder, glowStyle, "none")
+    Compat.SetAlertEffects(inner, "none", motionStyle)
 end
 
 function IconWidget.Destroy(outerFrame)
@@ -144,6 +173,7 @@ function IconWidget.Destroy(outerFrame)
     if outerFrame.inner then
         outerFrame.inner.cooldown:Clear()
         outerFrame.inner.countText:Hide()
+        NS.Compat.SetAlertEffects(outerFrame.inner.glowHolder, "none", "none")
         NS.Compat.SetAlertEffects(outerFrame.inner, "none", "none")
     end
 end
