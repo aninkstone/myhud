@@ -12,6 +12,8 @@ local draggingItem = nil
 local visualPickerPopup = nil
 local selectPopup = nil
 local ioModal = nil
+local profileModal = nil
+local profileSourceKey = nil
 local codeStatusText = nil
 
 local LAYOUT_OPTIONS = {
@@ -372,6 +374,261 @@ local function ShowSelectPopup(anchorBtn, options, currentValue, onSelect)
     f:ClearAllPoints()
     f:SetPoint("TOPRIGHT", anchorBtn, "BOTTOMRIGHT", 0, -2)
     f:Show()
+end
+
+local function RefreshProfileModal()
+    if not profileModal or not profileModal:IsShown() then
+        return
+    end
+
+    local profiles = NS.Database.ListProfiles()
+    local activeKey = NS.Database.GetActiveProfileKey()
+    local activeName = NS.Database.GetActiveProfileName()
+
+    profileModal.activeDrop.txt:SetText(activeName)
+    profileModal.renameInput:SetText(activeName)
+
+    local otherOptions = {}
+    local sourceValid = false
+    for i = 1, #profiles do
+        if profiles[i].value ~= activeKey then
+            table.insert(otherOptions, profiles[i])
+            if profiles[i].value == profileSourceKey then
+                sourceValid = true
+            end
+        end
+    end
+
+    if not sourceValid then
+        if otherOptions[1] then
+            profileSourceKey = otherOptions[1].value
+        else
+            profileSourceKey = nil
+        end
+    end
+
+    if profileSourceKey then
+        profileModal.sourceDrop.txt:SetText(GetOptionLabel(otherOptions, profileSourceKey))
+    else
+        profileModal.sourceDrop.txt:SetText("暂无其他方案")
+    end
+end
+
+local function ShowProfileModal()
+    HidePopups()
+
+    if not profileModal then
+        local f = CreateFrame("Frame", "MyHUDProfileModal", UIParent)
+        f:SetSize(430, 320)
+        f:SetPoint("CENTER")
+        f:SetFrameStrata("DIALOG")
+        if mainFrame then
+            f:SetFrameLevel(mainFrame:GetFrameLevel() + 30)
+        end
+        f:EnableMouse(true)
+        f:SetMovable(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+        NS.Compat.ApplyFlatBackdrop(f, 0.07, 0.07, 0.08, 0.98, 0.78, 0.60, 0.22, 1)
+
+        local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -12)
+        title:SetText("配置方案管理 (Profile)")
+
+        local closeBtn = CreateNativeButton(f, 56, 20, "关闭", function()
+            HidePopups()
+            f:Hide()
+        end)
+        closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -10)
+
+        local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        status:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
+        status:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
+        status:SetJustifyH("LEFT")
+        f.status = status
+
+        local function SetStatus(ok, msg)
+            if ok then
+                f.status:SetTextColor(0.35, 0.95, 0.4, 1)
+            else
+                f.status:SetTextColor(1, 0.35, 0.35, 1)
+            end
+            f.status:SetText(msg or "")
+        end
+
+        local function CreateModalDropdown(parent, width, height)
+            local btn = CreateFrame("Button", nil, parent)
+            btn:SetSize(width, height)
+            NS.Compat.ApplyFlatBackdrop(btn, 0.12, 0.12, 0.14, 0.96, 0.34, 0.30, 0.22, 0.95)
+            local txt = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            txt:SetPoint("LEFT", btn, "LEFT", 7, 0)
+            txt:SetPoint("RIGHT", btn, "RIGHT", -18, 0)
+            txt:SetJustifyH("LEFT")
+            btn.txt = txt
+            local arrow = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            arrow:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
+            arrow:SetText("▼")
+            return btn
+        end
+
+        local y = -48
+        local lbl1 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lbl1:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+        lbl1:SetText("当前角色方案:")
+
+        local activeDrop = CreateModalDropdown(f, 290, 22)
+        activeDrop:SetPoint("TOPLEFT", f, "TOPLEFT", 116, y + 4)
+        activeDrop:SetScript("OnClick", function(self)
+            local opts = NS.Database.ListProfiles()
+            ShowSelectPopup(self, opts, NS.Database.GetActiveProfileKey(), function(chosen)
+                if InCombatLockdown() then
+                    SetStatus(false, "战斗中无法切换方案，请脱战后操作")
+                    return
+                end
+                local ok, msg = NS.Database.SelectProfile(chosen.value)
+                SetStatus(ok, msg)
+                if ok then
+                    selectedId = nil
+                    NS.Engine.RebuildAll()
+                    ConfigPanel.RefreshAll()
+                    RefreshProfileModal()
+                end
+            end)
+        end)
+        f.activeDrop = activeDrop
+
+        y = y - 38
+        local lbl2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lbl2:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+        lbl2:SetText("重命名当前:")
+
+        local renameInput = CreateNativeInput(f, 198, 22, "", nil)
+        renameInput:SetPoint("TOPLEFT", f, "TOPLEFT", 122, y + 4)
+        f.renameInput = renameInput
+
+        local renameBtn = CreateNativeButton(f, 80, 22, "重命名", function()
+            local ok, msg = NS.Database.RenameActiveProfile(renameInput:GetText())
+            SetStatus(ok, msg)
+            if ok then
+                ConfigPanel.RefreshAll()
+                RefreshProfileModal()
+            end
+        end)
+        renameBtn:SetPoint("LEFT", renameInput, "RIGHT", 8, 0)
+
+        y = y - 38
+        local lbl3 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lbl3:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+        lbl3:SetText("新建空白方案:")
+
+        local newInput = CreateNativeInput(f, 198, 22, "", nil)
+        newInput:SetPoint("TOPLEFT", f, "TOPLEFT", 122, y + 4)
+        f.newInput = newInput
+
+        local createBtn = CreateNativeButton(f, 80, 22, "新建切换", function()
+            if InCombatLockdown() then
+                SetStatus(false, "战斗中无法新建并切换方案，请脱战后操作")
+                return
+            end
+            local ok, msg = NS.Database.CreateProfile(newInput:GetText())
+            SetStatus(ok, msg)
+            if ok then
+                newInput:SetText("")
+                selectedId = nil
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshAll()
+                RefreshProfileModal()
+            end
+        end)
+        createBtn:SetPoint("LEFT", newInput, "RIGHT", 8, 0)
+
+        y = y - 46
+        local sep = f:CreateTexture(nil, "ARTWORK")
+        sep:SetHeight(1)
+        sep:SetColorTexture(0.32, 0.28, 0.20, 0.85)
+        sep:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y + 10)
+        sep:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, y + 10)
+
+        local lbl4 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lbl4:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y - 4)
+        lbl4:SetText("其他方案来源:")
+
+        local sourceDrop = CreateModalDropdown(f, 290, 22)
+        sourceDrop:SetPoint("TOPLEFT", f, "TOPLEFT", 116, y)
+        sourceDrop:SetScript("OnClick", function(self)
+            local all = NS.Database.ListProfiles()
+            local activeKey = NS.Database.GetActiveProfileKey()
+            local opts = {}
+            for i = 1, #all do
+                if all[i].value ~= activeKey then
+                    table.insert(opts, all[i])
+                end
+            end
+            if #opts == 0 then
+                SetStatus(false, "当前没有其他可操作的方案")
+                return
+            end
+            ShowSelectPopup(self, opts, profileSourceKey, function(chosen)
+                profileSourceKey = chosen.value
+                RefreshProfileModal()
+            end)
+        end)
+        f.sourceDrop = sourceDrop
+
+        y = y - 38
+        local copyLayoutBtn = CreateNativeButton(f, 134, 24, "仅复制框体布局", function()
+            if InCombatLockdown() then
+                SetStatus(false, "战斗中无法覆盖布局，请脱战后操作")
+                return
+            end
+            local ok, msg = NS.Database.CopyLayoutFromProfile(profileSourceKey)
+            SetStatus(ok, msg)
+            if ok then
+                selectedId = nil
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshAll()
+            end
+        end)
+        copyLayoutBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+
+        local copyAllBtn = CreateNativeButton(f, 124, 24, "复制整套方案", function()
+            if InCombatLockdown() then
+                SetStatus(false, "战斗中无法覆盖方案，请脱战后操作")
+                return
+            end
+            local ok, msg = NS.Database.CopyFromProfile(profileSourceKey)
+            SetStatus(ok, msg)
+            if ok then
+                selectedId = nil
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshAll()
+            end
+        end)
+        copyAllBtn:SetPoint("LEFT", copyLayoutBtn, "RIGHT", 8, 0)
+
+        local delBtn = CreateNativeButton(f, 120, 24, "删除此源方案", function()
+            local ok, msg = NS.Database.DeleteProfile(profileSourceKey)
+            SetStatus(ok, msg)
+            if ok then
+                RefreshProfileModal()
+            end
+        end)
+        delBtn:SetPoint("LEFT", copyAllBtn, "RIGHT", 8, 0)
+
+        local tip = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        tip:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y - 34)
+        tip:SetWidth(400)
+        tip:SetJustifyH("LEFT")
+        tip:SetText("提示：新建其他职业小号时，选大号作为来源并点「仅复制框体布局」，可保留血条、施法条和分组位置，同时不带入大号技能。")
+
+        profileModal = f
+    end
+
+    profileModal.status:SetTextColor(0.75, 0.82, 0.9, 1)
+    profileModal.status:SetText("每个角色/专精自动记住上次绑定的配置方案")
+    profileModal:Show()
+    RefreshProfileModal()
 end
 
 local function ShowVisualPickerPopup(anchorBtn, titleText, mode, options, currentValue, spellTexture, onSelect)
@@ -1918,17 +2175,17 @@ function ConfigPanel.RefreshInspector()
         end
 
         y = RenderSectionDivider(panel, y, "下侧光环 (Buff / Debuff)")
-     y = RenderInspectorField(panel, item, { key = "showAuras", label = "在框体下侧显示 Buff / Debuff", type = "checkbox" }, y)
-     if item.showAuras then
-         y = RenderInspectorField(panel, item, { key = "auraFilterMode", label = "光环类型", type = "select", options = UF_AURA_MODE_OPTIONS }, y)
-         if item.auraFilterMode ~= "buffs" then
-             y = RenderInspectorField(panel, item, { key = "auraOnlyMine", label = "仅显示自己施放的 Debuff", type = "checkbox" }, y)
-         end
-         y = RenderInspectorField(panel, item, { key = "auraShowTimer", label = "显示光环倒计时数字", type = "checkbox" }, y)
-         y = RenderInspectorField(panel, item, { key = "auraSize", label = "光环图标大小", type = "stepper", min = 10, max = 36, step = 1 }, y)
-         y = RenderInspectorField(panel, item, { key = "auraFontSize", label = "光环文字大小", type = "stepper", min = 6, max = 14, step = 1 }, y)
-         y = RenderInspectorField(panel, item, { key = "auraMax", label = "最大数量", type = "stepper", min = 1, max = 24, step = 1 }, y)
-     end
+        y = RenderInspectorField(panel, item, { key = "showAuras", label = "在框体下侧显示 Buff / Debuff", type = "checkbox" }, y)
+        if item.showAuras then
+            y = RenderInspectorField(panel, item, { key = "auraFilterMode", label = "光环类型", type = "select", options = UF_AURA_MODE_OPTIONS }, y)
+            if item.auraFilterMode ~= "buffs" then
+                y = RenderInspectorField(panel, item, { key = "auraOnlyMine", label = "仅显示自己施放的 Debuff", type = "checkbox" }, y)
+            end
+            y = RenderInspectorField(panel, item, { key = "auraShowTimer", label = "显示光环倒计时数字", type = "checkbox" }, y)
+            y = RenderInspectorField(panel, item, { key = "auraSize", label = "光环图标大小", type = "stepper", min = 10, max = 36, step = 1 }, y)
+            y = RenderInspectorField(panel, item, { key = "auraFontSize", label = "光环文字大小", type = "stepper", min = 6, max = 14, step = 1 }, y)
+            y = RenderInspectorField(panel, item, { key = "auraMax", label = "最大数量", type = "stepper", min = 1, max = 24, step = 1 }, y)
+        end
 
         y = RenderSectionDivider(panel, y, "文字与坐标")
         y = RenderInspectorField(panel, item, { key = "showNameLevel", label = "顶部显示单位名字与等级", type = "checkbox" }, y)
@@ -2117,8 +2374,8 @@ function ConfigPanel.RefreshInspector()
 end
 
 function ConfigPanel.RefreshAll()
-    if mainFrame and mainFrame.profileText then
-        mainFrame.profileText:SetText(NS.Database.GetActiveProfileName())
+    if mainFrame and mainFrame.profileBtn then
+        mainFrame.profileBtn:SetText("方案: " .. NS.Database.GetActiveProfileName())
     end
     ConfigPanel.RefreshListOnly()
     ConfigPanel.RefreshInspector()
@@ -2229,22 +2486,23 @@ local function BuildMainFrame()
     inspScroll:SetScrollChild(inspectorContent)
     f.inspectorContent = inspectorContent
 
-    local profileText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    profileText:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
-    profileText:SetText(NS.Database.GetActiveProfileName())
-    f.profileText = profileText
-
-    local exportBtn = CreateNativeButton(f, 84, 20, "导出专精", function()
-        ShowIOModal("导出整套专精配置: " .. NS.Database.GetActiveProfileName(), NS.Database.ExportProfile(), false)
+    local profileBtn = CreateNativeButton(f, 156, 20, "方案: " .. NS.Database.GetActiveProfileName(), function()
+        ShowProfileModal()
     end)
-    exportBtn:SetPoint("LEFT", profileText, "RIGHT", 14, 0)
+    profileBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 11)
+    f.profileBtn = profileBtn
 
-    local importBtn = CreateNativeButton(f, 84, 20, "导入配置", function()
-        ShowIOModal("导入配置 (支持单项或整套专精)", "", true)
+    local exportBtn = CreateNativeButton(f, 76, 20, "导出方案", function()
+        ShowIOModal("导出整套配置方案: " .. NS.Database.GetActiveProfileName(), NS.Database.ExportProfile(), false)
+    end)
+    exportBtn:SetPoint("LEFT", profileBtn, "RIGHT", 8, 0)
+
+    local importBtn = CreateNativeButton(f, 76, 20, "导入配置", function()
+        ShowIOModal("导入配置 (支持单项或整套方案)", "", true)
     end)
     importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 6, 0)
 
-    local resetBtn = CreateNativeButton(f, 84, 20, "恢复默认", function()
+    local resetBtn = CreateNativeButton(f, 76, 20, "恢复默认", function()
         HidePopups()
         NS.Database.ResetProfile()
         selectedId = nil
@@ -2258,7 +2516,7 @@ local function BuildMainFrame()
     dragTip:SetText("打开设置时可直接拖动分组、独立条与角色框体 | ESC 关闭")
 
     f:SetScript("OnShow", function()
-        f.profileText:SetText(NS.Database.GetActiveProfileName())
+        f.profileBtn:SetText("方案: " .. NS.Database.GetActiveProfileName())
         NS.Engine.SetEditMode(true)
         ConfigPanel.RefreshAll()
     end)
@@ -2267,6 +2525,9 @@ local function BuildMainFrame()
         HidePopups()
         if ioModal and ioModal:IsShown() then
             ioModal:Hide()
+        end
+        if profileModal and profileModal:IsShown() then
+            profileModal:Hide()
         end
         CancelIconDrag()
         NS.Engine.SetPreview(nil, nil)

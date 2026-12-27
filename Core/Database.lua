@@ -446,9 +446,34 @@ local function DeepCopy(val)
     return copy
 end
 
+local function EnsureDBStructure()
+    if type(MyHUDDB) ~= "table" then
+        MyHUDDB = {}
+    end
+    if type(MyHUDDB.profiles) ~= "table" then
+        MyHUDDB.profiles = {}
+    end
+    if type(MyHUDDB.charBindings) ~= "table" then
+        MyHUDDB.charBindings = {}
+    end
+end
+
+local function TrimString(str)
+    if type(str) ~= "string" then
+        return ""
+    end
+    return string.match(str, "^%s*(.-)%s*$") or ""
+end
+
+local function GetProfileDisplayName(key, profile)
+    if profile and type(profile.displayName) == "string" and profile.displayName ~= "" then
+        return profile.displayName
+    end
+    return tostring(key or "默认")
+end
+
 local function GetSpecProfileIdentity()
     local localizedClass, classFile = UnitClass("player")
-    local playerName = UnitName("player") or "角色"
     classFile = classFile or "WARRIOR"
 
     local specKey = classFile
@@ -465,7 +490,13 @@ local function GetSpecProfileIdentity()
         end
     end
 
-    return classFile, specKey, playerName .. " - " .. specLabel
+    return classFile, specKey, specLabel
+end
+
+local function GetCharSpecBindingKey(specKey)
+    local playerName = UnitName("player") or "角色"
+    local realmName = (GetRealmName and GetRealmName()) or "Realm"
+    return playerName .. "-" .. realmName .. ":" .. (specKey or "DEFAULT")
 end
 
 local function CreateDefaultProfile(classFile)
@@ -752,27 +783,46 @@ function Database.SyncClassSpells()
 end
 
 function Database.SwitchToCurrentSpec()
-    local classFile, specKey, profileName = GetSpecProfileIdentity()
+    EnsureDBStructure()
+
+    local classFile, specKey, defaultLabel = GetSpecProfileIdentity()
+    local bindingKey = GetCharSpecBindingKey(specKey)
     activeClassFile = classFile
-    activeProfileKey = specKey
-    activeProfileName = profileName
 
-    if not MyHUDDB or type(MyHUDDB.profiles) ~= "table" then
-        MyHUDDB = { profiles = {} }
+    local chosenKey = MyHUDDB.charBindings[bindingKey]
+    if not chosenKey or type(MyHUDDB.profiles[chosenKey]) ~= "table" then
+        if type(MyHUDDB.profiles[specKey]) == "table" then
+            chosenKey = specKey
+        elseif type(MyHUDDB.profiles[classFile]) == "table" then
+            local cloned = DeepCopy(MyHUDDB.profiles[classFile])
+            cloned.displayName = defaultLabel
+            MyHUDDB.profiles[specKey] = cloned
+            chosenKey = specKey
+        else
+            local fresh = CreateDefaultProfile(classFile)
+            fresh.displayName = defaultLabel
+            MyHUDDB.profiles[specKey] = fresh
+            chosenKey = specKey
+        end
+        MyHUDDB.charBindings[bindingKey] = chosenKey
     end
 
+    activeProfileKey = chosenKey
     local profile = MyHUDDB.profiles[activeProfileKey]
-    if not profile and MyHUDDB.profiles[classFile] then
-        profile = MyHUDDB.profiles[classFile]
-        MyHUDDB.profiles[activeProfileKey] = profile
-    end
-
     if not profile or type(profile.items) ~= "table" then
-        MyHUDDB.profiles[activeProfileKey] = CreateDefaultProfile(classFile)
-    elseif (profile.schemaVersion or 0) < SCHEMA_VERSION then
-        MigrateProfile(profile)
+        profile = CreateDefaultProfile(classFile)
+        profile.displayName = defaultLabel
+        MyHUDDB.profiles[activeProfileKey] = profile
+    else
+        if not profile.displayName or profile.displayName == "" then
+            profile.displayName = defaultLabel
+        end
+        if (profile.schemaVersion or 0) < SCHEMA_VERSION then
+            MigrateProfile(profile)
+        end
     end
 
+    activeProfileName = GetProfileDisplayName(activeProfileKey, profile)
     Database.SyncClassSpells()
 end
 
@@ -781,12 +831,41 @@ function Database.Init()
 end
 
 function Database.ResetProfile()
-    MyHUDDB.profiles[activeProfileKey] = CreateDefaultProfile(activeClassFile)
+    EnsureDBStructure()
+    local keepName = activeProfileName
+    local fresh = CreateDefaultProfile(activeClassFile)
+    fresh.displayName = keepName
+    MyHUDDB.profiles[activeProfileKey] = fresh
     Database.SyncClassSpells()
 end
 
 function Database.GetActiveClassFile()
     return activeClassFile
+end
+
+function Database.GetActiveProfileKey()
+    return activeProfileKey
+end
+
+function Database.ListProfiles()
+    EnsureDBStructure()
+    local list = {}
+    for k, p in pairs(MyHUDDB.profiles) do
+        if type(p) == "table" and type(p.items) == "table" then
+            table.insert(list, {
+                value = k,
+                label = GetProfileDisplayName(k, p),
+                isActive = (k == activeProfileKey),
+            })
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.isActive ~= b.isActive then
+            return a.isActive
+        end
+        return a.label < b.label
+    end)
+    return list
 end
 
 function Database.GetActiveProfileName()
@@ -795,6 +874,207 @@ end
 
 function Database.GetProfile()
     return MyHUDDB.profiles[activeProfileKey]
+end
+
+function Database.CreateProfile(name)
+    EnsureDBStructure()
+    local cleanName = TrimString(name)
+    if cleanName == "" then
+        return false, "请输入有效的方案名称"
+    end
+
+    for _, p in pairs(MyHUDDB.profiles) do
+        if type(p) == "table" and GetProfileDisplayName("", p) == cleanName then
+            return false, "已存在同名方案: " .. cleanName
+        end
+    end
+
+    local newKey = "custom_" .. tostring(time()) .. "_" .. tostring(math.random(100, 999))
+    local fresh = CreateDefaultProfile(activeClassFile)
+    fresh.displayName = cleanName
+    MyHUDDB.profiles[newKey] = fresh
+
+    return Database.SelectProfile(newKey)
+end
+
+function Database.RenameActiveProfile(newName)
+    EnsureDBStructure()
+    local cleanName = TrimString(newName)
+    if cleanName == "" then
+        return false, "方案名称不能为空"
+    end
+
+    for k, p in pairs(MyHUDDB.profiles) do
+        if k ~= activeProfileKey and type(p) == "table" and GetProfileDisplayName(k, p) == cleanName then
+            return false, "已存在同名方案: " .. cleanName
+        end
+    end
+
+    local profile = Database.GetProfile()
+    if not profile then
+        return false, "当前方案不可用"
+    end
+
+    profile.displayName = cleanName
+    activeProfileName = cleanName
+    return true, "已重命名为: " .. cleanName
+end
+
+function Database.DeleteProfile(profileKey)
+    EnsureDBStructure()
+    if not profileKey or type(MyHUDDB.profiles[profileKey]) ~= "table" then
+        return false, "要删除的方案不存在"
+    end
+    if profileKey == activeProfileKey then
+        return false, "不能删除当前正在使用的方案"
+    end
+
+    local count = 0
+    for _, p in pairs(MyHUDDB.profiles) do
+        if type(p) == "table" and type(p.items) == "table" then
+            count = count + 1
+        end
+    end
+    if count <= 1 then
+        return false, "至少需要保留一套方案"
+    end
+
+    local deletedName = GetProfileDisplayName(profileKey, MyHUDDB.profiles[profileKey])
+    MyHUDDB.profiles[profileKey] = nil
+    for bKey, boundProfileKey in pairs(MyHUDDB.charBindings) do
+        if boundProfileKey == profileKey then
+            MyHUDDB.charBindings[bKey] = nil
+        end
+    end
+
+    return true, "已删除方案: " .. deletedName
+end
+
+function Database.CopyFromProfile(sourceKey)
+    EnsureDBStructure()
+    if not sourceKey or sourceKey == activeProfileKey then
+        return false, "请选择其他方案作为复制来源"
+    end
+    local src = MyHUDDB.profiles[sourceKey]
+    if not src or type(src.items) ~= "table" then
+        return false, "源方案数据无效"
+    end
+
+    local cloned = DeepCopy(src)
+    cloned.displayName = activeProfileName
+    MigrateProfile(cloned)
+    MyHUDDB.profiles[activeProfileKey] = cloned
+    Database.SyncClassSpells()
+    return true, "已完整复制「" .. GetProfileDisplayName(sourceKey, src) .. "」到当前方案"
+end
+
+function Database.CopyLayoutFromProfile(sourceKey)
+    EnsureDBStructure()
+    if not sourceKey or sourceKey == activeProfileKey then
+        return false, "请选择其他方案作为复制来源"
+    end
+    local src = MyHUDDB.profiles[sourceKey]
+    local dst = Database.GetProfile()
+    if not src or type(src.items) ~= "table" or not dst or type(dst.items) ~= "table" then
+        return false, "源方案或当前方案数据无效"
+    end
+
+    local dstItems = dst.items
+    local srcItems = src.items
+
+    local function FindDstIndex(predicate)
+        for i = 1, #dstItems do
+            if predicate(dstItems[i]) then
+                return i
+            end
+        end
+        return nil
+    end
+
+    for i = 1, #srcItems do
+        local s = srcItems[i]
+        if s.kind == "unitframe" then
+            local copy = DeepCopy(s)
+            EnsureUnitFrameDefaults(copy)
+            local idx = FindDstIndex(function(it)
+                return it.kind == "unitframe" and it.unit == copy.unit
+            end)
+            if idx then
+                copy.id = dstItems[idx].id
+                copy.groupId = "grp_unitframes"
+                dstItems[idx] = copy
+            else
+                copy.groupId = "grp_unitframes"
+                table.insert(dstItems, copy)
+            end
+        elseif s.kind == "castbar" then
+            local copy = DeepCopy(s)
+            EnsureCastBarDefaults(copy)
+            local idx = FindDstIndex(function(it)
+                return it.kind == "castbar" and it.unit == copy.unit
+            end)
+            if idx then
+                copy.id = dstItems[idx].id
+                copy.groupId = "grp_castbars"
+                dstItems[idx] = copy
+            else
+                copy.groupId = "grp_castbars"
+                table.insert(dstItems, copy)
+            end
+        elseif s.kind == "group" then
+            local idx = FindDstIndex(function(it)
+                return it.kind == "group" and it.id == s.id
+            end)
+            if idx then
+                local d = dstItems[idx]
+                d.layout = s.layout
+                d.dynamicLayout = s.dynamicLayout
+                d.visibility = s.visibility
+                d.iconSize = s.iconSize
+                d.spacing = s.spacing
+                d.hideUnavailable = s.hideUnavailable
+                d.x = s.x
+                d.y = s.y
+            elseif s.isCustom then
+                table.insert(dstItems, DeepCopy(s))
+            end
+        elseif s.kind == "bar" and s.provider == "resource" then
+            local copy = DeepCopy(s)
+            EnsureBarDefaults(copy)
+            local idx = FindDstIndex(function(it)
+                return it.kind == "bar" and it.provider == "resource" and it.resourceType == copy.resourceType
+            end)
+            if idx then
+                copy.id = dstItems[idx].id
+                dstItems[idx] = copy
+            else
+                copy.id = Database.GenerateId()
+                table.insert(dstItems, copy)
+            end
+        end
+    end
+
+    return true, "已从「" .. GetProfileDisplayName(sourceKey, src) .. "」复制框体、施法条与分组布局"
+end
+
+function Database.SelectProfile(profileKey)
+    EnsureDBStructure()
+    if not profileKey or type(MyHUDDB.profiles[profileKey]) ~= "table" then
+        return false, "目标方案不存在"
+    end
+
+    local _, specKey = GetSpecProfileIdentity()
+    local bindingKey = GetCharSpecBindingKey(specKey)
+    MyHUDDB.charBindings[bindingKey] = profileKey
+
+    activeProfileKey = profileKey
+    local profile = MyHUDDB.profiles[activeProfileKey]
+    if (profile.schemaVersion or 0) < SCHEMA_VERSION then
+        MigrateProfile(profile)
+    end
+    activeProfileName = GetProfileDisplayName(activeProfileKey, profile)
+    Database.SyncClassSpells()
+    return true, "已切换到方案: " .. activeProfileName
 end
 
 function Database.GetItems()
