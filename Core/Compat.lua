@@ -70,6 +70,29 @@ local BAR_COLOR_PRESETS = {
     white = { 0.92, 0.92, 0.95 },
 }
 
+function Compat.GetUnitDisplayName(unit)
+    if not unit then
+        return ""
+    end
+
+    local firstName, secondName = UnitName(unit)
+    if firstName == nil then
+        return ""
+    end
+
+    local sepConsts = Constants and Constants.CharacterNameSeparatorConsts
+    local sep = sepConsts and sepConsts.CHARACTERNAME_SURNAME_SEPARATOR
+    if sep and secondName ~= nil then
+        if (not Compat.IsSecret(firstName)) and (not Compat.IsSecret(secondName)) then
+            if secondName ~= "" then
+                return firstName .. sep .. secondName
+            end
+        end
+    end
+
+    return firstName
+end
+
 function Compat.GetPresetColor(colorKey)
     if colorKey and BAR_COLOR_PRESETS[colorKey] then
         return BAR_COLOR_PRESETS[colorKey]

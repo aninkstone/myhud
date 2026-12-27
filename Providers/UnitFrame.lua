@@ -143,7 +143,7 @@ function UnitFrameProvider.Evaluate(cfg, state)
     state.exists = true
     state.active = true
 
-    local uName = UnitName(unit)
+    local uName = Compat.GetUnitDisplayName(unit)
     if uName ~= nil then
         state.name = uName
     else

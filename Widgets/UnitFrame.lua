@@ -474,6 +474,22 @@ local function RenderUnitAuras(frame, cfg, state, isEditMode)
     end
 end
 
+local function UpdateNameTextWidth(frame)
+    local barAreaW = frame._barAreaW or 180
+    local levelW = 0
+
+    if frame.levelText and frame.levelText:IsShown() then
+        local ok, w = pcall(frame.levelText.GetStringWidth, frame.levelText)
+        if ok and w ~= nil and (not NS.Compat.IsSecret(w)) and w > 0 then
+            levelW = math.ceil(w)
+        end
+    end
+
+    local reserve = (levelW > 0) and (levelW + 12) or 8
+    local nameMaxW = math.max(40, barAreaW - reserve)
+    frame.nameText:SetWidth(nameMaxW)
+end
+
 local function LayoutUnitFrame(frame, cfg)
     local w = math.max(80, tonumber(cfg.width) or 220)
     local h = math.max(20, tonumber(cfg.height) or 44)
@@ -562,9 +578,9 @@ local function LayoutUnitFrame(frame, cfg)
     ApplyOutlinedFont(frame.pwValText, subFontSize)
 
     local barAreaW = hasPortrait and math.max(40, w - h - pGap) or w
-    local nameMaxW = math.max(40, barAreaW - 36)
-    frame.nameText:SetWidth(nameMaxW)
-    frame.nameText:SetHeight(mainFontSize + 4)
+    frame._barAreaW = barAreaW
+    frame.nameText:SetHeight(0)
+    UpdateNameTextWidth(frame)
 end
 
 local function CanRender3DUnit(targetUnit)
@@ -902,14 +918,23 @@ function UnitFrameWidget.Create(parent, cfg)
     levelText:SetPoint("RIGHT", hpBar, "TOPRIGHT", -3, 1)
     levelText:SetJustifyH("RIGHT")
     levelText:SetWordWrap(false)
+    if levelText.SetMaxLines then
+        levelText:SetMaxLines(1)
+    end
     frame.levelText = levelText
 
     local nameText = overlayLayer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameText:SetPoint("LEFT", hpBar, "TOPLEFT", 4, 1)
     nameText:SetJustifyH("LEFT")
+    if nameText.SetJustifyV then
+        nameText:SetJustifyV("MIDDLE")
+    end
     nameText:SetWordWrap(false)
     if nameText.SetNonSpaceWrap then
         nameText:SetNonSpaceWrap(false)
+    end
+    if nameText.SetMaxLines then
+        nameText:SetMaxLines(1)
     end
     frame.nameText = nameText
 
@@ -1064,12 +1089,14 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
         frame.pwBar:SetValue(35)
 
         if cfg.showNameLevel then
-            frame.nameText:SetText(cfg.name or unit)
-            frame.nameText:SetTextColor(c[1], c[2], c[3], 1)
             frame.levelText:SetText("60")
             frame.levelText:SetTextColor(c[1], c[2], c[3], 1)
-            frame.nameText:Show()
             frame.levelText:Show()
+
+            frame.nameText:SetText(cfg.name or unit)
+            frame.nameText:SetTextColor(c[1], c[2], c[3], 1)
+            frame.nameText:Show()
+            UpdateNameTextWidth(frame)
         else
             frame.nameText:Hide()
             frame.levelText:Hide()
@@ -1109,22 +1136,23 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     end
 
     if cfg.showNameLevel then
-        if state.name ~= nil then
-            frame.nameText:SetText(state.name)
-        else
-            frame.nameText:SetText("")
-        end
-        frame.nameText:SetTextColor(nameC[1], nameC[2], nameC[3], 1)
-
         if state.level ~= nil then
             frame.levelText:SetText(state.level)
         else
             frame.levelText:SetText("")
         end
         frame.levelText:SetTextColor(nameC[1], nameC[2], nameC[3], 1)
-
-        frame.nameText:Show()
         frame.levelText:Show()
+
+        if state.name ~= nil then
+            frame.nameText:SetText(state.name)
+        else
+            frame.nameText:SetText("")
+        end
+        frame.nameText:SetTextColor(nameC[1], nameC[2], nameC[3], 1)
+        frame.nameText:Show()
+
+        UpdateNameTextWidth(frame)
     else
         frame.nameText:Hide()
         frame.levelText:Hide()
