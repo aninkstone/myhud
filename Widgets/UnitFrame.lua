@@ -4,6 +4,7 @@ local UnitFrameWidget = {}
 
 local blizzHiddenState = {}
 local blizzHooked = {}
+local activePortraitFrames = {}
 
 local function ApplyOutlinedFont(fs, size)
     if fs._appliedFontSize == size then
@@ -354,14 +355,53 @@ local function LayoutUnitFrame(frame, cfg)
     frame.nameText:SetHeight(mainFontSize + 4)
 end
 
-local function Apply3DModelUnit(model, targetUnit)
-    if not model or not model:IsShown() or not targetUnit or not UnitExists(targetUnit) then
+local function CanRender3DUnit(targetUnit)
+    if not targetUnit or not UnitExists(targetUnit) then
+        return false
+    end
+
+    local vis = UnitIsVisible(targetUnit)
+    if NS.Compat.IsSecret(vis) or not vis then
+        return false
+    end
+
+    local conn = UnitIsConnected(targetUnit)
+    if NS.Compat.IsSecret(conn) or not conn then
+        return false
+    end
+
+    return true
+end
+
+local function Apply2DFallbackPortrait(frame, targetUnit)
+    local model = frame.portraitModel
+    local tex = frame.portraitTex
+
+    model._usingFallback2D = true
+    model:Hide()
+    tex:Show()
+
+    if targetUnit and UnitExists(targetUnit) and SetPortraitTexture then
+        tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        local ok = pcall(SetPortraitTexture, tex, targetUnit)
+        if not ok then
+            tex:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+        end
+    else
+        tex:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+        tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+end
+
+local function Apply3DCamera(model)
+    if not model or not model:IsVisible() then
         return
     end
 
     pcall(function()
-        model:ClearModel()
-        model:SetUnit(targetUnit)
+        if model.SetCamera then
+            model:SetCamera(0)
+        end
         if model.SetPortraitZoom then
             model:SetPortraitZoom(1)
         end
@@ -371,17 +411,137 @@ local function Apply3DModelUnit(model, targetUnit)
     end)
 end
 
+local function Apply3DModelUnit(model, targetUnit)
+    if not model or not targetUnit then
+        return
+    end
+
+    if not model:IsVisible() then
+        return
+    end
+
+    local w = model:GetWidth() or 0
+    local h = model:GetHeight() or 0
+    if w < 2 or h < 2 then
+        return
+    end
+
+    if not CanRender3DUnit(targetUnit) then
+        if model._ownerFrame and UnitExists(targetUnit) then
+            Apply2DFallbackPortrait(model._ownerFrame, targetUnit)
+        end
+        return
+    end
+
+    pcall(function()
+        model:ClearModel()
+        model:SetUnit(targetUnit)
+    end)
+    Apply3DCamera(model)
+    model._initialized = true
+end
+
+local function Schedule3DModelRefresh(frame, delaySec)
+    if not frame or not frame.portraitModel then
+        return
+    end
+
+    local model = frame.portraitModel
+    local targetUnit = model._targetUnit
+    if not targetUnit or not UnitExists(targetUnit) then
+        return
+    end
+
+    if not CanRender3DUnit(targetUnit) then
+        Apply2DFallbackPortrait(frame, targetUnit)
+        return
+    end
+
+    if model._usingFallback2D then
+        model._usingFallback2D = false
+        frame.portraitTex:Hide()
+        model:Show()
+    end
+
+    model._refreshGen = (model._refreshGen or 0) + 1
+    local gen = model._refreshGen
+    local waitTime = delaySec or 0
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(waitTime, function()
+            if model._refreshGen ~= gen then
+                return
+            end
+            if not activePortraitFrames[frame] then
+                return
+            end
+            Apply3DModelUnit(model, model._targetUnit)
+        end)
+    else
+        Apply3DModelUnit(model, targetUnit)
+    end
+end
+
+local portraitEventFrame = CreateFrame("Frame")
+portraitEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+portraitEventFrame:RegisterEvent("DISPLAY_SIZE_CHANGED")
+portraitEventFrame:RegisterEvent("UI_SCALE_CHANGED")
+portraitEventFrame:RegisterEvent("PORTRAITS_UPDATED")
+portraitEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+portraitEventFrame:RegisterEvent("UNIT_MODEL_CHANGED")
+portraitEventFrame:RegisterEvent("UNIT_PORTRAIT_UPDATE")
+portraitEventFrame:RegisterEvent("UNIT_CONNECTION")
+
+portraitEventFrame:SetScript("OnEvent", function(self, event, arg1)
+    local isGlobalReset = (
+        event == "PLAYER_ENTERING_WORLD"
+        or event == "DISPLAY_SIZE_CHANGED"
+        or event == "UI_SCALE_CHANGED"
+        or event == "PORTRAITS_UPDATED"
+    )
+    local isTargetChange = (event == "PLAYER_TARGET_CHANGED")
+    local eventUnit = nil
+    if (not isGlobalReset) and (not isTargetChange) then
+        if arg1 ~= nil and (not NS.Compat.IsSecret(arg1)) then
+            eventUnit = arg1
+        end
+    end
+
+    for frame in pairs(activePortraitFrames) do
+        local cfg = frame.cfg
+        local model = frame.portraitModel
+        if cfg and cfg.portraitMode == "3d" and model and model._targetUnit then
+            local targetUnit = model._targetUnit
+            if isGlobalReset then
+                model._initialized = false
+                Schedule3DModelRefresh(frame, event == "PLAYER_ENTERING_WORLD" and 0.35 or 0.05)
+            elseif isTargetChange then
+                if targetUnit == "target" or targetUnit == "targettarget" then
+                    model._lastKey = nil
+                    model._initialized = false
+                    Schedule3DModelRefresh(frame, 0)
+                end
+            elseif eventUnit and eventUnit == targetUnit then
+                model._initialized = false
+                Schedule3DModelRefresh(frame, 0)
+            end
+        end
+    end
+end)
+
 local function UpdatePortraitVisual(frame, cfg, state, isEditMode)
     local mode = cfg.portraitMode or "none"
     local unit = cfg.unit or "player"
 
     if mode == "none" then
+        activePortraitFrames[frame] = nil
         frame.portraitTex:Hide()
         frame.portraitModel:Hide()
         return
     end
 
     if mode == "class" then
+        activePortraitFrames[frame] = nil
         frame.portraitModel:Hide()
         frame.portraitTex:Show()
 
@@ -406,25 +566,38 @@ local function UpdatePortraitVisual(frame, cfg, state, isEditMode)
     end
 
     if mode == "3d" then
-        frame.portraitTex:Hide()
+        activePortraitFrames[frame] = true
         local model = frame.portraitModel
         local targetUnit = UnitExists(unit) and unit or (isEditMode and "player" or nil)
         model._targetUnit = targetUnit
+
+        if not targetUnit then
+            frame.portraitTex:Hide()
+            model:Hide()
+            return
+        end
+
+        if not CanRender3DUnit(targetUnit) then
+            Apply2DFallbackPortrait(frame, targetUnit)
+            return
+        end
+
+        local wasFallback = model._usingFallback2D and true or false
+        model._usingFallback2D = false
+        frame.portraitTex:Hide()
         model:Show()
 
-        if targetUnit then
-            local guid = UnitGUID(targetUnit) or targetUnit
-            if model._lastGuid ~= guid or not model._initialized then
-                model._lastGuid = guid
-                model._initialized = true
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(0, function()
-                        Apply3DModelUnit(model, model._targetUnit)
-                    end)
-                else
-                    Apply3DModelUnit(model, targetUnit)
-                end
-            end
+        local rawGuid = UnitGUID(targetUnit)
+        local cacheKey = nil
+        if rawGuid ~= nil and (not NS.Compat.IsSecret(rawGuid)) then
+            cacheKey = rawGuid
+        else
+            cacheKey = targetUnit
+        end
+
+        if wasFallback or model._lastKey ~= cacheKey or (not model._initialized) then
+            model._lastKey = cacheKey
+            Schedule3DModelRefresh(frame, 0)
         end
     end
 end
@@ -455,26 +628,20 @@ function UnitFrameWidget.Create(parent, cfg)
     local pModel = CreateFrame("PlayerModel", nil, portraitBox)
     pModel:SetAllPoints(portraitBox)
     pModel:SetFrameLevel(portraitBox:GetFrameLevel() + 2)
+    pModel._ownerFrame = frame
+    pModel._refreshGen = 0
     pModel:SetScript("OnShow", function(self)
-        if self._targetUnit then
-            if C_Timer and C_Timer.After then
-                C_Timer.After(0, function()
-                    Apply3DModelUnit(self, self._targetUnit)
-                end)
-            else
-                Apply3DModelUnit(self, self._targetUnit)
-            end
+        if self._ownerFrame and self._targetUnit then
+            Schedule3DModelRefresh(self._ownerFrame, 0)
+        end
+    end)
+    pModel:SetScript("OnSizeChanged", function(self)
+        if self._ownerFrame and self._targetUnit and self:IsVisible() then
+            Schedule3DModelRefresh(self._ownerFrame, 0.05)
         end
     end)
     pModel:SetScript("OnModelLoaded", function(self)
-        pcall(function()
-            if self.SetPortraitZoom then
-                self:SetPortraitZoom(1)
-            end
-            if self.SetFacing then
-                self:SetFacing(0)
-            end
-        end)
+        Apply3DCamera(self)
     end)
     pModel:Hide()
 
@@ -595,11 +762,18 @@ function UnitFrameWidget.Create(parent, cfg)
 end
 
 function UnitFrameWidget.Reset(frame, cfg)
+    activePortraitFrames[frame] = nil
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
-    frame.portraitModel._lastGuid = nil
-    frame.portraitModel._initialized = false
-    frame.portraitModel._targetUnit = nil
+
+    local model = frame.portraitModel
+    model._refreshGen = (model._refreshGen or 0) + 1
+    model._lastKey = nil
+    model._initialized = false
+    model._usingFallback2D = false
+    model._targetUnit = nil
+    pcall(model.ClearModel, model)
+
     frame._isEditMode = false
 
     if not InCombatLockdown() then
@@ -786,8 +960,20 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
 end
 
 function UnitFrameWidget.Destroy(frame)
+    activePortraitFrames[frame] = nil
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
+
+    local model = frame.portraitModel
+    if model then
+        model._refreshGen = (model._refreshGen or 0) + 1
+        model._lastKey = nil
+        model._initialized = false
+        model._usingFallback2D = false
+        model._targetUnit = nil
+        pcall(model.ClearModel, model)
+    end
+
     if frame.cfg and frame.cfg.unit then
         SyncBlizzardFrameVisibility(frame.cfg.unit, false)
     end
