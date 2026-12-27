@@ -2,6 +2,97 @@ local _, NS = ...
 
 local IconWidget = {}
 
+local function NormalizeShakeAnimations(targetFrame)
+    if not targetFrame or not targetFrame.GetAnimationGroups then
+        return
+    end
+
+    local groups = { targetFrame:GetAnimationGroups() }
+    for i = 1, #groups do
+        local ag = groups[i]
+        if ag and ag.GetAnimations then
+            local anims = { ag:GetAnimations() }
+            local count = #anims
+            if count >= 1 then
+                table.sort(anims, function(a, b)
+                    return (a:GetOrder() or 1) < (b:GetOrder() or 1)
+                end)
+
+                local allHorizontal = true
+                local curX = 0
+                local minX = 0
+                local maxX = 0
+                local totalDur = 0
+
+                for j = 1, count do
+                    local a = anims[j]
+                    if a:GetObjectType() ~= "Translation" then
+                        allHorizontal = false
+                        break
+                    end
+                    local dx, dy = a:GetOffset()
+                    dx = tonumber(dx) or 0
+                    dy = tonumber(dy) or 0
+                    if dy ~= 0 or dx == 0 then
+                        allHorizontal = false
+                        break
+                    end
+                    curX = curX + dx
+                    if curX < minX then
+                        minX = curX
+                    end
+                    if curX > maxX then
+                        maxX = curX
+                    end
+                    totalDur = totalDur + (tonumber(a:GetDuration()) or 0.1)
+                end
+
+                if allHorizontal and ((minX < 0 and maxX == 0) or (minX == 0 and maxX > 0)) then
+                    local span = math.max(math.abs(minX), math.abs(maxX))
+                    local amp = math.max(2, math.floor(span * 0.5 + 0.5))
+                    local cycleDur = (count == 1) and (totalDur * 2) or totalDur
+                    local quarterDur = math.max(0.06, cycleDur * 0.25)
+
+                    local a1 = anims[1]
+                    local a2 = anims[2] or ag:CreateAnimation("Translation")
+                    local a3 = anims[3] or ag:CreateAnimation("Translation")
+
+                    for j = 4, count do
+                        anims[j]:SetOffset(0, 0)
+                        anims[j]:SetDuration(0)
+                        anims[j]:SetOrder(4)
+                    end
+
+                    a1:SetOrder(1)
+                    a1:SetOffset(-amp, 0)
+                    a1:SetDuration(quarterDur)
+                    if a1.SetSmoothing then
+                        a1:SetSmoothing("IN_OUT")
+                    end
+
+                    a2:SetOrder(2)
+                    a2:SetOffset(amp * 2, 0)
+                    a2:SetDuration(quarterDur * 2)
+                    if a2.SetSmoothing then
+                        a2:SetSmoothing("IN_OUT")
+                    end
+
+                    a3:SetOrder(3)
+                    a3:SetOffset(-amp, 0)
+                    a3:SetDuration(quarterDur)
+                    if a3.SetSmoothing then
+                        a3:SetSmoothing("IN_OUT")
+                    end
+
+                    if ag.SetLooping then
+                        ag:SetLooping("REPEAT")
+                    end
+                end
+            end
+        end
+    end
+end
+
 function IconWidget.Create(parent, cfg)
     local Compat = NS.Compat
     local size = cfg.size or 40
@@ -51,6 +142,7 @@ function IconWidget.Create(parent, cfg)
     innerFrame.glowHolder = glowHolder
 
     Compat.AttachMotionSuite(innerFrame)
+    NormalizeShakeAnimations(innerFrame)
 
     outerFrame.cdFrame = cdFrame
     outerFrame.inner = innerFrame

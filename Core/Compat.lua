@@ -1461,4 +1461,417 @@ function Compat.SetAlertEffects(frame, glowStyle, motionStyle)
     end
 end
 
+local auraCachePlayer = {}
+local auraCacheTarget = {}
+local learnedAuraDuration = {}
+local learnedAuraMaxStacks = {}
+local parsedSpellMeta = {}
+local trackedPlayerBuffs = {}
+local trackedTargetDebuffs = {}
+local targetEpoch = 0
+local auraExpireGen = 0
 
+local function NormalizeAuraCacheKey(input)
+    if input == nil or Compat.IsSecret(input) then
+        return nil
+    end
+
+    local numId = tonumber(input)
+    if numId then
+        if C_Spell and C_Spell.GetSpellName then
+            local ok, spellName = pcall(C_Spell.GetSpellName, numId)
+            if ok and spellName and (not Compat.IsSecret(spellName)) and spellName ~= "" then
+                return spellName
+            end
+        elseif GetSpellInfo then
+            local ok, spellName = pcall(GetSpellInfo, numId)
+            if ok and spellName and (not Compat.IsSecret(spellName)) and spellName ~= "" then
+                return spellName
+            end
+        end
+        return tostring(numId)
+    end
+
+    if type(input) == "string" and input ~= "" then
+        return input
+    end
+
+    return nil
+end
+
+local function ParseSpellAuraMeta(spellID)
+    if not spellID or Compat.IsSecret(spellID) then
+        return nil, nil
+    end
+
+    local cached = parsedSpellMeta[spellID]
+    if cached then
+        return cached.duration, cached.maxStacks
+    end
+
+    local desc = nil
+    if C_Spell and C_Spell.GetSpellDescription then
+        local ok, text = pcall(C_Spell.GetSpellDescription, spellID)
+        if ok and text and (not Compat.IsSecret(text)) and type(text) == "string" then
+            desc = text
+        end
+    elseif GetSpellDescription then
+        local ok, text = pcall(GetSpellDescription, spellID)
+        if ok and text and (not Compat.IsSecret(text)) and type(text) == "string" then
+            desc = text
+        end
+    end
+
+    if not desc or desc == "" then
+        return nil, nil
+    end
+
+    local durSec = nil
+    local num = nil
+
+    num = string.match(desc, "持续%s*(%d+%.?%d*)%s*小时")
+    if num then
+        durSec = tonumber(num) * 3600
+    end
+
+    if not durSec then
+        num = string.match(desc, "持续%s*(%d+%.?%d*)%s*分钟") or string.match(desc, "在%s*(%d+%.?%d*)%s*分钟内")
+        if num then
+            durSec = tonumber(num) * 60
+        end
+    end
+
+    if not durSec then
+        num = string.match(desc, "持续%s*(%d+%.?%d*)%s*秒") or string.match(desc, "在%s*(%d+%.?%d*)%s*秒内")
+        if num then
+            durSec = tonumber(num)
+        end
+    end
+
+    if not durSec then
+        local lower = string.lower(desc)
+        num = string.match(lower, "for%s+(%d+%.?%d*)%s*hour")
+        if num then
+            durSec = tonumber(num) * 3600
+        end
+        if not durSec then
+            num = string.match(lower, "for%s+(%d+%.?%d*)%s*min") or string.match(lower, "over%s+(%d+%.?%d*)%s*min")
+            if num then
+                durSec = tonumber(num) * 60
+            end
+        end
+        if not durSec then
+            num = string.match(lower, "for%s+(%d+%.?%d*)%s*sec") or string.match(lower, "over%s+(%d+%.?%d*)%s*sec")
+            if num then
+                durSec = tonumber(num)
+            end
+        end
+    end
+
+    local maxStacks = nil
+    local stackStr = string.match(desc, "叠加.-(%d+)%s*[次层]")
+    if not stackStr then
+        local lower = string.lower(desc)
+        stackStr = string.match(lower, "stack.-(%d+)%s*time")
+    end
+    if stackStr then
+        local parsedStacks = tonumber(stackStr)
+        if parsedStacks and parsedStacks > 1 and parsedStacks <= 99 then
+            maxStacks = parsedStacks
+        end
+    end
+
+    parsedSpellMeta[spellID] = {
+        duration = durSec,
+        maxStacks = maxStacks,
+    }
+
+    return durSec, maxStacks
+end
+
+local function GetCurrentTargetCacheKey()
+    if not UnitExists("target") then
+        return nil
+    end
+
+    local guid = UnitGUID("target")
+    if guid and (not Compat.IsSecret(guid)) then
+        return guid
+    end
+
+    return "secret_target_" .. tostring(targetEpoch)
+end
+
+function Compat.RegisterTrackedAura(unit, auraInput)
+    local key = NormalizeAuraCacheKey(auraInput)
+    if not key then
+        return
+    end
+
+    if unit == "target" then
+        trackedTargetDebuffs[key] = true
+    else
+        trackedPlayerBuffs[key] = true
+    end
+end
+
+local function SyncLiveUnitAuras(unit, isDebuff)
+    if not UnitExists(unit) then
+        return false
+    end
+
+    local filter = isDebuff and "HARMFUL" or "HELPFUL"
+    local snapshot = {}
+    local idx = 1
+
+    while idx <= 40 do
+        local auraName = nil
+        local applications = 1
+        local duration = 0
+        local expTime = 0
+
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, filter)
+            if not ok or data == nil then
+                break
+            end
+            if Compat.IsSecret(data) or Compat.IsSecret(data.name) then
+                return false
+            end
+            auraName = data.name
+            if not Compat.IsSecret(data.applications) then
+                applications = tonumber(data.applications) or 1
+            end
+            if not Compat.IsSecret(data.duration) then
+                duration = tonumber(data.duration) or 0
+            end
+            if not Compat.IsSecret(data.expirationTime) then
+                expTime = tonumber(data.expirationTime) or 0
+            end
+        elseif UnitAura then
+            local name, _, count, _, dur, exp = UnitAura(unit, idx, filter)
+            if name == nil then
+                break
+            end
+            if Compat.IsSecret(name) then
+                return false
+            end
+            auraName = name
+            if not Compat.IsSecret(count) then
+                applications = tonumber(count) or 1
+            end
+            if not Compat.IsSecret(dur) then
+                duration = tonumber(dur) or 0
+            end
+            if not Compat.IsSecret(exp) then
+                expTime = tonumber(exp) or 0
+            end
+        else
+            break
+        end
+
+        if auraName and auraName ~= "" then
+            if applications < 1 then
+                applications = 1
+            end
+            if duration > 0 then
+                learnedAuraDuration[auraName] = duration
+            end
+            if applications > 1 then
+                local prevMax = learnedAuraMaxStacks[auraName] or 1
+                if applications > prevMax then
+                    learnedAuraMaxStacks[auraName] = applications
+                end
+            end
+
+            local existing = snapshot[auraName]
+            if not existing or applications > existing.stacks or expTime > existing.expTime then
+                snapshot[auraName] = {
+                    expTime = (duration > 0) and expTime or 0,
+                    stacks = applications,
+                }
+            end
+        end
+
+        idx = idx + 1
+    end
+
+    if isDebuff then
+        local tKey = GetCurrentTargetCacheKey()
+        if tKey then
+            auraCacheTarget[tKey] = snapshot
+        end
+    else
+        auraCachePlayer = snapshot
+    end
+
+    return true
+end
+
+local function ScheduleAuraCacheRefresh(delaySec)
+    if not C_Timer or not C_Timer.After then
+        return
+    end
+
+    auraExpireGen = auraExpireGen + 1
+    C_Timer.After(delaySec, function()
+        if NS.Engine and NS.Engine.RefreshAuraConditions then
+            NS.Engine.RefreshAuraConditions()
+        end
+    end)
+end
+
+local function RecordCastIntoAuraCache(castSpellID)
+    local key = NormalizeAuraCacheKey(castSpellID)
+    if not key then
+        return
+    end
+
+    local isTrackedBuff = trackedPlayerBuffs[key] or false
+    local isTrackedDebuff = trackedTargetDebuffs[key] or false
+    if (not isTrackedBuff) and (not isTrackedDebuff) then
+        return
+    end
+
+    local now = GetTime()
+    local parsedDur, parsedStacks = ParseSpellAuraMeta(castSpellID)
+    local dur = learnedAuraDuration[key] or parsedDur or 30
+    local maxStacks = learnedAuraMaxStacks[key] or parsedStacks or 1
+    local changed = false
+
+    if isTrackedBuff then
+        local prev = auraCachePlayer[key]
+        local nextStacks = 1
+        if maxStacks > 1 and prev and (prev.expTime == 0 or prev.expTime > now) then
+            nextStacks = math.min(maxStacks, (prev.stacks or 1) + 1)
+        end
+        auraCachePlayer[key] = {
+            expTime = now + dur,
+            stacks = nextStacks,
+        }
+        changed = true
+    end
+
+    if isTrackedDebuff and Compat.HasAttackableTarget() then
+        local tKey = GetCurrentTargetCacheKey()
+        if tKey then
+            local bucket = auraCacheTarget[tKey]
+            if not bucket then
+                bucket = {}
+                auraCacheTarget[tKey] = bucket
+            end
+            local prev = bucket[key]
+            local nextStacks = 1
+            if maxStacks > 1 and prev and (prev.expTime == 0 or prev.expTime > now) then
+                nextStacks = math.min(maxStacks, (prev.stacks or 1) + 1)
+            end
+            bucket[key] = {
+                expTime = now + dur,
+                stacks = nextStacks,
+            }
+            changed = true
+        end
+    end
+
+    if changed then
+        ScheduleAuraCacheRefresh(dur + 0.1)
+        if NS.Engine and NS.Engine.RefreshAuraConditions then
+            NS.Engine.RefreshAuraConditions()
+        end
+    end
+end
+
+function Compat.QueryCombatAuraCache(unit, auraInput, isDebuff)
+    local key = NormalizeAuraCacheKey(auraInput)
+    if not key then
+        return false, 0
+    end
+
+    local bucket = nil
+    if isDebuff then
+        local tKey = GetCurrentTargetCacheKey()
+        if not tKey then
+            return false, 0
+        end
+        bucket = auraCacheTarget[tKey]
+    else
+        bucket = auraCachePlayer
+    end
+
+    if not bucket then
+        return false, 0
+    end
+
+    local entry = bucket[key]
+    if not entry then
+        return false, 0
+    end
+
+    if entry.expTime == 0 or entry.expTime > GetTime() then
+        return true, entry.stacks or 1
+    end
+
+    bucket[key] = nil
+    return false, 0
+end
+
+local auraCacheFrame = CreateFrame("Frame")
+auraCacheFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+auraCacheFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+auraCacheFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+auraCacheFrame:RegisterEvent("PLAYER_DEAD")
+auraCacheFrame:RegisterUnitEvent("UNIT_AURA", "player", "target")
+auraCacheFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+
+auraCacheFrame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
+    if event == "PLAYER_DEAD" then
+        auraCachePlayer = {}
+        if NS.Engine and NS.Engine.RefreshAuraConditions then
+            NS.Engine.RefreshAuraConditions()
+        end
+        return
+    end
+
+    if event == "PLAYER_TARGET_CHANGED" then
+        targetEpoch = targetEpoch + 1
+        if not UnitAffectingCombat("player") then
+            SyncLiveUnitAuras("target", true)
+        end
+        return
+    end
+
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if (not Compat.IsSecret(arg1)) and arg1 == "player" then
+            RecordCastIntoAuraCache(arg3)
+        end
+        return
+    end
+
+    if event == "PLAYER_REGEN_ENABLED" then
+        auraCacheTarget = {}
+        SyncLiveUnitAuras("player", false)
+        SyncLiveUnitAuras("target", true)
+        if NS.Engine and NS.Engine.RefreshAuraConditions then
+            NS.Engine.RefreshAuraConditions()
+        end
+        return
+    end
+
+    if event == "PLAYER_ENTERING_WORLD" then
+        if not UnitAffectingCombat("player") then
+            SyncLiveUnitAuras("player", false)
+            SyncLiveUnitAuras("target", true)
+        end
+        return
+    end
+
+    if event == "UNIT_AURA" then
+        if not UnitAffectingCombat("player") then
+            if arg1 == "player" then
+                SyncLiveUnitAuras("player", false)
+            elseif arg1 == "target" then
+                SyncLiveUnitAuras("target", true)
+            end
+        end
+    end
+end)

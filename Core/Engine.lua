@@ -545,6 +545,21 @@ function Engine.EvaluateFrame(frame)
     end
 end
 
+function Engine.RefreshAuraConditions()
+    for _, frame in pairs(runtimeFrames) do
+        local cfg = frame.cfg
+        if cfg and cfg.kind == "icon" and type(cfg.conditions) == "table" and #cfg.conditions > 0 then
+            for i = 1, #cfg.conditions do
+                local t = cfg.conditions[i].type
+                if t == "player_buff" or t == "target_debuff" then
+                    EvaluateInstance(frame)
+                    break
+                end
+            end
+        end
+    end
+end
+
 rangeTicker:SetScript("OnUpdate", function(self, dt)
     self._elapsed = self._elapsed + dt
     if self._elapsed < 0.10 then

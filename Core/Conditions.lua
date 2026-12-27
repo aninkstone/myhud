@@ -138,10 +138,20 @@ function Conditions.GetSubscriptions(cfg)
             table.insert(subs, { event = "UNIT_MAXPOWER", unit = "player" })
             table.insert(subs, { event = "UNIT_DISPLAYPOWER", unit = "player" })
         elseif t == "player_buff" then
+            if NS.Compat and NS.Compat.RegisterTrackedAura then
+                NS.Compat.RegisterTrackedAura("player", rule.name)
+            end
             table.insert(subs, { event = "UNIT_AURA", unit = "player" })
+            table.insert(subs, "PLAYER_REGEN_DISABLED")
+            table.insert(subs, "PLAYER_REGEN_ENABLED")
         elseif t == "target_debuff" then
+            if NS.Compat and NS.Compat.RegisterTrackedAura then
+                NS.Compat.RegisterTrackedAura("target", rule.name)
+            end
             table.insert(subs, "PLAYER_TARGET_CHANGED")
             table.insert(subs, { event = "UNIT_AURA", unit = "target" })
+            table.insert(subs, "PLAYER_REGEN_DISABLED")
+            table.insert(subs, "PLAYER_REGEN_ENABLED")
         elseif t == "stance" then
             table.insert(subs, "UPDATE_SHAPESHIFT_FORM")
         elseif t == "spell_state" then
@@ -203,10 +213,16 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
             return "bool", true
         end
 
+        local isDebuff = (t == "target_debuff")
+        local unit = isDebuff and "target" or "player"
+        if Compat.RegisterTrackedAura then
+            Compat.RegisterTrackedAura(unit, auraName)
+        end
+
         local isUp = false
         local stacks = 0
         local isSecret = false
-        if t == "player_buff" then
+        if not isDebuff then
             isUp, stacks, _, isSecret = Compat.IsBuffUp(auraName, "player", false)
         else
             if not Compat.HasAttackableTarget() then
@@ -216,7 +232,11 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
         end
 
         if isSecret then
-            return "bool", false
+            if Compat.QueryCombatAuraCache then
+                isUp, stacks = Compat.QueryCombatAuraCache(unit, auraName, isDebuff)
+            else
+                return "bool", false
+            end
         end
 
         local op = rule.op or "has"
@@ -254,11 +274,17 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
             return "bool", not inRange
         end
         return "bool", inRange
+
+    elseif t == "combat" then
+        local inCombat = UnitAffectingCombat("player") and true or false
+        if rule.val == "out_combat" then
+            return "bool", not inCombat
+        end
+        return "bool", inCombat
     end
 
     return "bool", true
 end
-
 
 function Conditions.Evaluate(cfg, state, frame)
     local list = cfg.conditions
