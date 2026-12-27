@@ -26,6 +26,7 @@ function IconWidget.Create(parent, cfg)
     cd:SetAllPoints(innerFrame)
     cd:SetDrawEdge(false)
     cd:SetScript("OnCooldownDone", function()
+        outerFrame._localCDExpTime = nil
         if outerFrame.cfg and NS.Engine and NS.Engine.EvaluateFrame then
             NS.Engine.EvaluateFrame(outerFrame)
         end
@@ -65,6 +66,8 @@ function IconWidget.Reset(outerFrame, cfg)
     outerFrame:SetSize(size, size)
     outerFrame:SetAlpha(1)
     outerFrame._wasHighlighted = false
+    outerFrame._localCDExpTime = nil
+    outerFrame._localCDGen = (outerFrame._localCDGen or 0) + 1
 
     cdFrame:SetAlpha(1)
 
@@ -170,6 +173,8 @@ end
 
 function IconWidget.Destroy(outerFrame)
     outerFrame._wasHighlighted = false
+    outerFrame._localCDExpTime = nil
+    outerFrame._localCDGen = (outerFrame._localCDGen or 0) + 1
     if outerFrame.inner then
         outerFrame.inner.cooldown:Clear()
         outerFrame.inner.countText:Hide()

@@ -281,6 +281,7 @@ function Compat.GetSpellUsable(spellInput)
 end
 
 local cachedCdReadyCurve = nil
+local learnedSpellCD = {}
 
 function Compat.GetCooldownReadyCurve()
     if cachedCdReadyCurve then
@@ -294,8 +295,8 @@ function Compat.GetCooldownReadyCurve()
     local curve = C_CurveUtil.CreateCurve()
     curve:SetType(Enum.LuaCurveType.Step)
     curve:AddPoint(0.0, 1)
-    curve:AddPoint(0.05, 1)
-    curve:AddPoint(0.06, 0)
+    curve:AddPoint(1.55, 1)
+    curve:AddPoint(1.60, 0)
     curve:AddPoint(3600.0, 0)
     cachedCdReadyCurve = curve
     return cachedCdReadyCurve
@@ -341,6 +342,7 @@ function Compat.GetSpellCooldownInfo(spellInput)
         end
     else
         if startTime and duration and startTime > 0 and duration > 1.5 then
+            learnedSpellCD[key] = duration
             if (startTime + duration) > GetTime() then
                 isOnCD = true
             end
@@ -348,6 +350,57 @@ function Compat.GetSpellCooldownInfo(spellInput)
     end
 
     return durationObj, startTime, duration, isOnCD, isSecretCD, cdReadyAlpha
+end
+
+function Compat.IsMatchingCast(cfgSpell, castSpellID)
+    if not cfgSpell or cfgSpell == "" or not castSpellID or Compat.IsSecret(castSpellID) then
+        return false
+    end
+
+    local targetID = Compat.ResolveSpellID(cfgSpell)
+    if targetID and castSpellID == targetID then
+        return true
+    end
+
+    if C_Spell and C_Spell.GetSpellName then
+        local ok, castName = pcall(C_Spell.GetSpellName, castSpellID)
+        if ok and castName and (not Compat.IsSecret(castName)) and castName == cfgSpell then
+            return true
+        end
+    elseif GetSpellInfo then
+        local ok, castName = pcall(GetSpellInfo, castSpellID)
+        if ok and castName and castName == cfgSpell then
+            return true
+        end
+    end
+
+    return false
+end
+
+function Compat.GetSpellBaseCooldownSec(spellInput, castSpellID)
+    if GetSpellBaseCooldown then
+        if castSpellID and not Compat.IsSecret(castSpellID) then
+            local ok, cdMS = pcall(GetSpellBaseCooldown, castSpellID)
+            if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
+                return cdMS / 1000
+            end
+        end
+
+        local resolvedID = Compat.ResolveSpellID(spellInput)
+        if resolvedID then
+            local ok, cdMS = pcall(GetSpellBaseCooldown, resolvedID)
+            if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
+                return cdMS / 1000
+            end
+        end
+    end
+
+    local key = Compat.NormalizeSpellInput(spellInput)
+    if key and learnedSpellCD[key] and learnedSpellCD[key] > 1.5 then
+        return learnedSpellCD[key]
+    end
+
+    return 0
 end
 
 function Compat.GetSpellCharges(spellInput)

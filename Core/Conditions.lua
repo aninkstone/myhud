@@ -24,6 +24,12 @@ Conditions.TYPE_OPTIONS = {
     { value = "stance", label = "当前姿态 / 形态" },
     { value = "spell_state", label = "技能状态" },
     { value = "spell_range", label = "技能射程" },
+    { value = "combat", label = "战斗状态" },
+}
+
+Conditions.COMBAT_OPTIONS = {
+    { value = "in_combat", label = "进入战斗 (战斗中)" },
+    { value = "out_combat", label = "离开战斗 (脱战)" },
 }
 
 Conditions.RANGE_OPTIONS = {
@@ -69,6 +75,9 @@ function Conditions.CreateDefaultRule(ruleType)
     end
     if ruleType == "spell_range" then
         return { type = "spell_range", val = "in_range" }
+    end
+    if ruleType == "combat" then
+        return { type = "combat", val = "in_combat" }
     end
     return { type = "spell_state", val = "usable" }
 end
@@ -142,6 +151,9 @@ function Conditions.GetSubscriptions(cfg)
             table.insert(subs, "ACTIONBAR_UPDATE_USABLE")
         elseif t == "spell_range" then
             table.insert(subs, "PLAYER_TARGET_CHANGED")
+        elseif t == "combat" then
+            table.insert(subs, "PLAYER_REGEN_DISABLED")
+            table.insert(subs, "PLAYER_REGEN_ENABLED")
         end
     end
 
@@ -246,6 +258,7 @@ local function EvaluateSingleRule(rule, idx, cfg, frame)
 
     return "bool", true
 end
+
 
 function Conditions.Evaluate(cfg, state, frame)
     local list = cfg.conditions

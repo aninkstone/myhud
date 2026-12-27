@@ -1753,6 +1753,16 @@ local function RenderConditionCard(panel, item, rule, idx, y)
             end)
         end)
         rngBtn:SetPoint("LEFT", card, "LEFT", 90, 0)
+
+    elseif t == "combat" then
+        local cbBtn = AcquireDropdown(panel, 170, 19, GetOptionLabel(NS.Conditions.COMBAT_OPTIONS, rule.val or "in_combat"), function(self)
+            ShowSelectPopup(self, NS.Conditions.COMBAT_OPTIONS, rule.val or "in_combat", function(chosen)
+                rule.val = chosen.value
+                NS.Engine.RebuildAll()
+                ConfigPanel.RefreshInspector()
+            end)
+        end)
+        cbBtn:SetPoint("LEFT", card, "LEFT", 90, 0)
     end
 
     return y - 32
@@ -1852,7 +1862,7 @@ function ConfigPanel.RefreshInspector()
         y = RenderInspectorField(panel, item, { key = "name", label = "分组名称", type = "text" }, y)
         y = RenderInspectorField(panel, item, { key = "visibility", label = "显示时机", type = "select", options = NS.Conditions.VISIBILITY_OPTIONS }, y)
         y = RenderInspectorField(panel, item, { key = "layout", label = "排列方向", type = "select", options = LAYOUT_OPTIONS }, y)
-        y = RenderInspectorField(panel, item, { key = "dynamicLayout", label = "图标隐藏时自动补位重排", type = "checkbox" }, y)
+        y = RenderInspectorField(panel, item, { key = "dynamicLayout", label = "自动动态排布 (取消勾选则保持固定位置)", type = "checkbox" }, y)
         if item.category ~= "bars" then
             y = RenderInspectorField(panel, item, { key = "hideUnavailable", label = "隐藏不可用/冷却中的技能", type = "checkbox" }, y)
             y = RenderInspectorField(panel, item, { key = "iconSize", label = "图标尺寸", type = "number" }, y)

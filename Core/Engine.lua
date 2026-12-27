@@ -378,6 +378,8 @@ local function ClearRuntime()
             frame._localDuration = nil
             frame._localExpTime = nil
             frame._localStacks = nil
+            frame._localCDExpTime = nil
+            frame._localCDGen = (frame._localCDGen or 0) + 1
             frame._trackedAuraID = nil
             frame._pendingCastTime = nil
             frame._bindTime = nil
@@ -487,8 +489,15 @@ end)
 
 local function UpdateGroupVisibilities()
     for _, gFrame in pairs(groupFramesMap) do
+        local wasShown = gFrame:IsShown()
         if ShouldGroupBeVisible(gFrame.cfg) then
             gFrame:Show()
+            if not wasShown and gFrame.children then
+                for i = 1, #gFrame.children do
+                    EvaluateInstance(gFrame.children[i])
+                end
+                Engine.ApplyGroupLayout(gFrame)
+            end
         else
             gFrame:Hide()
         end
