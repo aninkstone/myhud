@@ -6,6 +6,8 @@
 ## SavedVariables: MyHUDDB
 
 Core\Compat.lua
+Core\CombatAuraSim.lua
+Core\NativeAuraBridge.lua
 Core\Serializer.lua
 Core\EventBus.lua
 Core\Conditions.lua

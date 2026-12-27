@@ -318,9 +318,16 @@ function BarWidget.Create(parent, cfg)
             self:Hide()
             bar._expTime = nil
             bar._duration = nil
+            if NS.CombatAuraSim then
+                NS.CombatAuraSim.Clear(bar)
+            end
             if not bar._isEditMode then
                 bar:Hide()
             end
+            return
+        end
+
+        if bar._barMode == "stacks" then
             return
         end
 
@@ -347,6 +354,10 @@ function BarWidget.Reset(bar, cfg)
     bar._expTime = nil
     bar._duration = nil
     bar._stacks = nil
+    if NS.CombatAuraSim then
+        NS.CombatAuraSim.Clear(bar)
+    end
+    bar._auraSim = nil
     bar._isEditMode = false
 
     bar:SetSize(cfg.width or 240, cfg.height or 12)
@@ -425,11 +436,7 @@ function BarWidget.ApplyState(bar, state, isEditMode)
             bar._duration = state.duration
             local remain = math.max(0, state.expirationTime - GetTime())
             UpdateAuraVisual(bar, remain, state.duration, bar._stacks, bar._barMode, isSegmented, segments, state.color, cfg.showText, bgAlpha)
-            if bar._barMode ~= "stacks" then
-                bar.timerDriver:Show()
-            else
-                bar.timerDriver:Hide()
-            end
+            bar.timerDriver:Show()
         elseif state.durationObj and bar.SetTimerDuration then
             bar.timerDriver:Hide()
             bar._expTime = nil
@@ -518,6 +525,10 @@ function BarWidget.Destroy(bar)
     bar.iconBox:Hide()
     bar._expTime = nil
     bar._duration = nil
+    if NS.CombatAuraSim then
+        NS.CombatAuraSim.Clear(bar)
+    end
+    bar._auraSim = nil
     bar:Hide()
 end
 

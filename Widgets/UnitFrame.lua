@@ -7,11 +7,6 @@ local blizzKeepAlive = {}
 local blizzHooked = {}
 local activePortraitFrames = {}
 
-local nativeTargetAuraOwner = nil
-local nativeTargetAuraHooked = false
-local nativePlayerAuraOwner = nil
-local savedBuffFramePos = nil
-
 local function ApplyOutlinedFont(fs, size)
     if fs._appliedFontSize == size then
         return
@@ -208,167 +203,23 @@ local function ApplyAuraButtonFonts(btn, size, fontSize, showTimer)
     end
 end
 
-local function GetNativeTargetAuraContainer()
-    if TargetFrame and TargetFrame.GetAuraContainer then
-        local ok, container = pcall(TargetFrame.GetAuraContainer, TargetFrame)
-        if ok and container then
-            return container
-        end
-    end
-    return nil
-end
-
-local function RepositionNativeTargetAuras()
-    local frame = nativeTargetAuraOwner
-    if not frame or not frame.auraContainer then
-        return
-    end
-
-    local container = GetNativeTargetAuraContainer()
-    if not container then
-        return
-    end
-
-    if container.IsProtected and container:IsProtected() and InCombatLockdown() then
-        return
-    end
-
-    local cfg = frame.cfg or {}
-    local size = math.max(10, math.min(36, tonumber(cfg.auraSize) or 16))
-    local scale = math.max(0.55, math.min(1.8, size / 21))
-
-    pcall(function()
-        if container.SetIgnoreParentAlpha then
-            container:SetIgnoreParentAlpha(true)
-        end
-        container:SetAlpha(1)
-        container:SetScale(scale)
-        container:ClearAllPoints()
-        container:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", 0, 0)
-    end)
-end
-
-local function AttachNativeTargetAuras(frame)
-    local container = GetNativeTargetAuraContainer()
-    if not container then
-        return false
-    end
-
-    nativeTargetAuraOwner = frame
-
-    if (not nativeTargetAuraHooked) and hooksecurefunc and TargetFrame then
-        nativeTargetAuraHooked = true
-        if TargetFrame.AnchorAuraContainer then
-            hooksecurefunc(TargetFrame, "AnchorAuraContainer", function()
-                if nativeTargetAuraOwner then
-                    RepositionNativeTargetAuras()
-                end
-            end)
-        end
-        if TargetFrame.UpdateAuraContainerAnchors then
-            hooksecurefunc(TargetFrame, "UpdateAuraContainerAnchors", function()
-                if nativeTargetAuraOwner then
-                    RepositionNativeTargetAuras()
-                end
-            end)
-        end
-    end
-
-    RepositionNativeTargetAuras()
-    return true
-end
-
-local function DetachNativeTargetAuras(frame)
-    if nativeTargetAuraOwner ~= frame then
-        return
-    end
-    nativeTargetAuraOwner = nil
-
-    local container = GetNativeTargetAuraContainer()
-    if container and ((not container.IsProtected) or (not container:IsProtected()) or (not InCombatLockdown())) then
-        pcall(function()
-            if container.SetIgnoreParentAlpha then
-                container:SetIgnoreParentAlpha(false)
-            end
-            container:SetScale(1)
-            if TargetFrame and TargetFrame.UpdateAuraContainerAnchors then
-                TargetFrame:UpdateAuraContainerAnchors()
-            end
-        end)
-    end
-end
-
-local function AttachNativePlayerAuras(frame)
-    if not BuffFrame or not BuffFrame.auraFrames then
-        return false
-    end
-
-    nativePlayerAuraOwner = frame
-
-    if InCombatLockdown() then
-        return true
-    end
-
-    if not savedBuffFramePos then
-        local pt, relTo, relPt, x, y = BuffFrame:GetPoint(1)
-        savedBuffFramePos = {
-            point = pt or "TOPRIGHT",
-            relTo = relTo or UIParent,
-            relPoint = relPt or "TOPRIGHT",
-            x = x or -205,
-            y = y or -13,
-            scale = BuffFrame:GetScale() or 1,
-        }
-    end
-
-    local cfg = frame.cfg or {}
-    local size = math.max(10, math.min(36, tonumber(cfg.auraSize) or 16))
-    local scale = math.max(0.45, math.min(1.5, size / 30))
-
-    pcall(function()
-        BuffFrame:SetScale(scale)
-        BuffFrame:ClearAllPoints()
-        BuffFrame:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", 0, 0)
-    end)
-
-    return true
-end
-
-local function DetachNativePlayerAuras(frame)
-    if nativePlayerAuraOwner ~= frame then
-        return
-    end
-    nativePlayerAuraOwner = nil
-
-    if BuffFrame and savedBuffFramePos and (not InCombatLockdown()) then
-        pcall(function()
-            BuffFrame:SetScale(savedBuffFramePos.scale or 1)
-            BuffFrame:ClearAllPoints()
-            BuffFrame:SetPoint(
-                savedBuffFramePos.point,
-                savedBuffFramePos.relTo,
-                savedBuffFramePos.relPoint,
-                savedBuffFramePos.x,
-                savedBuffFramePos.y
-            )
-        end)
-    end
-end
-
 local function RenderUnitAuras(frame, cfg, state, isEditMode)
     local unit = cfg.unit or "player"
+    local Bridge = NS.NativeAuraBridge
 
     if not cfg.showAuras then
-        if unit == "target" then
-            DetachNativeTargetAuras(frame)
-        elseif unit == "player" then
-            DetachNativePlayerAuras(frame)
+        if Bridge then
+            if unit == "target" then
+                Bridge.DetachTarget(frame)
+            elseif unit == "player" then
+                Bridge.DetachPlayer(frame)
+            end
         end
         frame.auraContainer:Hide()
         return
     end
 
-    if unit == "target" and state.exists and AttachNativeTargetAuras(frame) then
+    if Bridge and unit == "target" and state.exists and Bridge.AttachTarget(frame) then
         frame.auraContainer:Show()
         for i = 1, #frame.auraButtons do
             frame.auraButtons[i]:Hide()
@@ -376,7 +227,7 @@ local function RenderUnitAuras(frame, cfg, state, isEditMode)
         return
     end
 
-    if unit == "player" and (not isEditMode or state.exists) and AttachNativePlayerAuras(frame) then
+    if Bridge and unit == "player" and (not isEditMode or state.exists) and Bridge.AttachPlayer(frame) then
         frame.auraContainer:Show()
         for i = 1, #frame.auraButtons do
             frame.auraButtons[i]:Hide()
@@ -503,6 +354,7 @@ local function LayoutUnitFrame(frame, cfg)
     if not InCombatLockdown() then
         frame:SetSize(w, h)
     end
+    frame.auraContainer:SetWidth(w)
 
     local texKey = cfg.barTexture or "flat"
     local barTex = NS.Compat.GetBarTexture(texKey)
@@ -1000,8 +852,10 @@ end
 
 function UnitFrameWidget.Reset(frame, cfg)
     activePortraitFrames[frame] = nil
-    DetachNativeTargetAuras(frame)
-    DetachNativePlayerAuras(frame)
+    if NS.NativeAuraBridge then
+        NS.NativeAuraBridge.DetachTarget(frame)
+        NS.NativeAuraBridge.DetachPlayer(frame)
+    end
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
 
@@ -1032,7 +886,8 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     frame._isEditMode = isEditMode and true or false
 
     LayoutUnitFrame(frame, cfg)
-    local keepAliveForAuras = (unit == "target" and cfg.showAuras and GetNativeTargetAuraContainer() ~= nil)
+    local hasNativeTarget = NS.NativeAuraBridge and NS.NativeAuraBridge.HasNativeTargetContainer()
+    local keepAliveForAuras = (unit == "target" and cfg.showAuras and hasNativeTarget)
     SyncBlizzardFrameVisibility(unit, cfg.hideBlizzard and true or false, keepAliveForAuras)
 
     if unit == "targettarget" then
@@ -1214,8 +1069,10 @@ end
 
 function UnitFrameWidget.Destroy(frame)
     activePortraitFrames[frame] = nil
-    DetachNativeTargetAuras(frame)
-    DetachNativePlayerAuras(frame)
+    if NS.NativeAuraBridge then
+        NS.NativeAuraBridge.DetachTarget(frame)
+        NS.NativeAuraBridge.DetachPlayer(frame)
+    end
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
 

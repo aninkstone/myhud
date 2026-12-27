@@ -431,6 +431,9 @@ local function ClearRuntime()
             if frame.widgetDef and frame.widgetDef.Destroy then
                 frame.widgetDef.Destroy(frame)
             end
+            if NS.CombatAuraSim then
+                NS.CombatAuraSim.Clear(frame)
+            end
             if not InCombatLockdown() then
                 frame:Hide()
                 frame:ClearAllPoints()
@@ -456,6 +459,7 @@ local function ClearRuntime()
             frame._bindTime = nil
             frame._recentAuraID = nil
             frame._recentAuraTime = nil
+            frame._auraSim = nil
             if kind then
                 if not widgetPools[kind] then
                     widgetPools[kind] = {}
