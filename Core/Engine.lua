@@ -228,11 +228,30 @@ function Engine.ApplyGroupLayout(groupFrame)
             table.insert(children, rawChildren[i])
         end
     else
+        local tierVisible = {}
+        local tierSecretCd = {}
+        local tierSecretCond = {}
         for i = 1, #rawChildren do
             local child = rawChildren[i]
             if child:IsShown() then
-                table.insert(children, child)
+                if child._hasSecretCondAlpha then
+                    table.insert(tierSecretCond, child)
+                elseif child._hasSecretCdAlpha then
+                    table.insert(tierSecretCd, child)
+                else
+                    table.insert(tierVisible, child)
+                end
             end
+        end
+
+        for i = 1, #tierVisible do
+            table.insert(children, tierVisible[i])
+        end
+        for i = 1, #tierSecretCd do
+            table.insert(children, tierSecretCd[i])
+        end
+        for i = 1, #tierSecretCond do
+            table.insert(children, tierSecretCond[i])
         end
     end
 
@@ -334,6 +353,55 @@ function Engine.ApplyGroupLayout(groupFrame)
     end
 end
 
+function Engine.DumpLayout()
+    local Compat = NS.Compat
+    for _, gFrame in pairs(groupFramesMap) do
+        local gCfg = gFrame.cfg
+        if gCfg and gCfg.category ~= "bars" then
+            local gx = gFrame:GetLeft() or 0
+            local gy = gFrame:GetBottom() or 0
+            print(string.format(
+                "|cff33ff99[MyHUD 布局]|r 组=%s layout=%s dynamic=%s shown=%s 坐标=(%.0f, %.0f)",
+                tostring(gCfg.name),
+                tostring(gCfg.layout),
+                tostring(gCfg.dynamicLayout),
+                tostring(gFrame:IsShown()),
+                gx,
+                gy
+            ))
+
+            local list = gFrame.children or {}
+            for i = 1, #list do
+                local c = list[i]
+                local cCfg = c.cfg or {}
+                local cx = c:GetLeft() or 0
+                local cy = c:GetBottom() or 0
+                local ix = (c.inner and c.inner:GetLeft()) or 0
+                local iy = (c.inner and c.inner:GetBottom()) or 0
+
+                local outA = c:GetAlpha()
+                local cdA = c.cdFrame and c.cdFrame:GetAlpha() or 1
+                local outStr = Compat.IsSecret(outA) and "SECRET" or string.format("%.1f", tonumber(outA) or 0)
+                local cdStr = Compat.IsSecret(cdA) and "SECRET" or string.format("%.1f", tonumber(cdA) or 0)
+
+                print(string.format(
+                    "  #%d %s | shown=%s secret=%s | outA=%s cdA=%s | outer=(%.0f,%.0f) inner=(%.0f,%.0f)",
+                    i,
+                    tostring(cCfg.name or cCfg.spell),
+                    tostring(c:IsShown()),
+                    tostring(c._hasSecretAlpha),
+                    outStr,
+                    cdStr,
+                    cx,
+                    cy,
+                    ix,
+                    iy
+                ))
+            end
+        end
+    end
+end
+
 local function ClearRuntime()
     NS.EventBus.ClearAll()
     rangeWatchFrames = {}
@@ -380,6 +448,9 @@ local function ClearRuntime()
             frame._localStacks = nil
             frame._localCDExpTime = nil
             frame._localCDGen = (frame._localCDGen or 0) + 1
+            frame._hasSecretAlpha = nil
+            frame._hasSecretCondAlpha = nil
+            frame._hasSecretCdAlpha = nil
             frame._trackedAuraID = nil
             frame._pendingCastTime = nil
             frame._bindTime = nil
@@ -407,6 +478,8 @@ local function EvaluateInstance(frame, event, ...)
     end
 
     local wasShown = frame:IsShown()
+    local wasSecretCond = frame._hasSecretCondAlpha and true or false
+    local wasSecretCd = frame._hasSecretCdAlpha and true or false
     local state = {}
     local forcePreview = isEditMode and previewEffectsEnabled and (cfg.id == previewItemId)
 
@@ -415,7 +488,9 @@ local function EvaluateInstance(frame, event, ...)
         state.highlight = false
         widget.ApplyState(frame, state, isEditMode, forcePreview)
         if frame.parentGroup and frame.parentGroup.cfg and frame.parentGroup.cfg.dynamicLayout then
-            if wasShown ~= frame:IsShown() then
+            local nowSecretCond = frame._hasSecretCondAlpha and true or false
+            local nowSecretCd = frame._hasSecretCdAlpha and true or false
+            if (wasShown ~= frame:IsShown()) or (wasSecretCond ~= nowSecretCond) or (wasSecretCd ~= nowSecretCd) then
                 Engine.ApplyGroupLayout(frame.parentGroup)
             end
         end
@@ -456,7 +531,9 @@ local function EvaluateInstance(frame, event, ...)
     widget.ApplyState(frame, state, isEditMode, forcePreview)
 
     if frame.parentGroup and frame.parentGroup.cfg and frame.parentGroup.cfg.dynamicLayout then
-        if wasShown ~= frame:IsShown() then
+        local nowSecretCond = frame._hasSecretCondAlpha and true or false
+        local nowSecretCd = frame._hasSecretCdAlpha and true or false
+        if (wasShown ~= frame:IsShown()) or (wasSecretCond ~= nowSecretCond) or (wasSecretCd ~= nowSecretCd) then
             Engine.ApplyGroupLayout(frame.parentGroup)
         end
     end

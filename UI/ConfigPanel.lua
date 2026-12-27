@@ -2292,6 +2292,13 @@ end
 SLASH_MYHUD1 = "/mwh"
 SlashCmdList["MYHUD"] = function(msg)
     local cmd, arg = string.match(msg or "", "^(%S+)%s*(.-)$")
+    if cmd == "layout" then
+        if NS.Engine and NS.Engine.DumpLayout then
+            NS.Engine.DumpLayout()
+        end
+        return
+    end
+
     if cmd == "test" then
         local spellName = (arg and arg ~= "") and arg or "盾牌格挡"
         local sid = NS.Compat.ResolveSpellID(spellName)

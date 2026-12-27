@@ -66,6 +66,9 @@ function IconWidget.Reset(outerFrame, cfg)
     outerFrame:SetSize(size, size)
     outerFrame:SetAlpha(1)
     outerFrame._wasHighlighted = false
+    outerFrame._hasSecretAlpha = false
+    outerFrame._hasSecretCondAlpha = false
+    outerFrame._hasSecretCdAlpha = false
     outerFrame._localCDExpTime = nil
     outerFrame._localCDGen = (outerFrame._localCDGen or 0) + 1
 
@@ -94,6 +97,9 @@ function IconWidget.ApplyState(outerFrame, state, isEditMode, forcePreview)
     local inner = outerFrame.inner
 
     if isEditMode then
+        outerFrame._hasSecretAlpha = false
+        outerFrame._hasSecretCondAlpha = false
+        outerFrame._hasSecretCdAlpha = false
         outerFrame:Show()
         outerFrame:SetAlpha(1)
         cdFrame:SetAlpha(1)
@@ -101,6 +107,20 @@ function IconWidget.ApplyState(outerFrame, state, isEditMode, forcePreview)
         inner.glowHolder:SetAlpha(1)
     else
         if state.active then
+            local hasSecretCond = false
+            if Compat.IsSecret(state.outerAlpha) or Compat.IsSecret(state.innerAlpha) then
+                hasSecretCond = true
+            end
+
+            local hasSecretCd = false
+            if Compat.IsSecret(state.cdAlpha) then
+                hasSecretCd = true
+            end
+
+            outerFrame._hasSecretCondAlpha = hasSecretCond
+            outerFrame._hasSecretCdAlpha = hasSecretCd
+            outerFrame._hasSecretAlpha = hasSecretCond or hasSecretCd
+
             outerFrame:Show()
             outerFrame:SetAlpha(state.outerAlpha ~= nil and state.outerAlpha or 1)
             cdFrame:SetAlpha(state.cdAlpha ~= nil and state.cdAlpha or 1)
@@ -108,6 +128,9 @@ function IconWidget.ApplyState(outerFrame, state, isEditMode, forcePreview)
             inner.glowHolder:SetAlpha(state.glowAlpha ~= nil and state.glowAlpha or 1)
         else
             outerFrame._wasHighlighted = false
+            outerFrame._hasSecretAlpha = false
+            outerFrame._hasSecretCondAlpha = false
+            outerFrame._hasSecretCdAlpha = false
             Compat.SetAlertEffects(inner.glowHolder, "none", "none")
             Compat.SetAlertEffects(inner, "none", "none")
             outerFrame:Hide()
@@ -173,6 +196,9 @@ end
 
 function IconWidget.Destroy(outerFrame)
     outerFrame._wasHighlighted = false
+    outerFrame._hasSecretAlpha = false
+    outerFrame._hasSecretCondAlpha = false
+    outerFrame._hasSecretCdAlpha = false
     outerFrame._localCDExpTime = nil
     outerFrame._localCDGen = (outerFrame._localCDGen or 0) + 1
     if outerFrame.inner then

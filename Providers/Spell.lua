@@ -4,7 +4,13 @@ local SpellProvider = {
     displayName = "技能冷却",
     order = 1,
     supportedKinds = { icon = true },
-    schema = {},
+    schema = {
+        {
+            key = "ignoreUsable",
+            label = "忽略姿态与可用性 (仅看CD与条件)",
+            type = "checkbox",
+        },
+    },
 }
 
 function SpellProvider.GetSubscriptions(cfg)

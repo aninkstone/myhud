@@ -377,22 +377,45 @@ function Compat.IsMatchingCast(cfgSpell, castSpellID)
     return false
 end
 
-function Compat.GetSpellBaseCooldownSec(spellInput, castSpellID)
-    if GetSpellBaseCooldown then
-        if castSpellID and not Compat.IsSecret(castSpellID) then
-            local ok, cdMS = pcall(GetSpellBaseCooldown, castSpellID)
-            if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
-                return cdMS / 1000
-            end
-        end
+local function QueryBaseCooldownMS(spellID)
+    if not spellID or Compat.IsSecret(spellID) then
+        return 0
+    end
 
-        local resolvedID = Compat.ResolveSpellID(spellInput)
-        if resolvedID then
-            local ok, cdMS = pcall(GetSpellBaseCooldown, resolvedID)
-            if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
-                return cdMS / 1000
-            end
+    if C_Spell and C_Spell.GetSpellBaseCooldown then
+        local ok, cdMS = pcall(C_Spell.GetSpellBaseCooldown, spellID)
+        if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
+            return cdMS
         end
+    end
+
+    if GetSpellBaseCooldown then
+        local ok, cdMS = pcall(GetSpellBaseCooldown, spellID)
+        if ok and cdMS and (not Compat.IsSecret(cdMS)) and cdMS > 1500 then
+            return cdMS
+        end
+    end
+
+    if C_Spell and C_Spell.GetSpellCharges then
+        local ok, info = pcall(C_Spell.GetSpellCharges, spellID)
+        if ok and info and info.cooldownDuration and (not Compat.IsSecret(info.cooldownDuration)) and info.cooldownDuration > 1.5 then
+            return info.cooldownDuration * 1000
+        end
+    end
+
+    return 0
+end
+
+function Compat.GetSpellBaseCooldownSec(spellInput, castSpellID)
+    local cdMS = QueryBaseCooldownMS(castSpellID)
+    if cdMS > 1500 then
+        return cdMS / 1000
+    end
+
+    local resolvedID = Compat.ResolveSpellID(spellInput)
+    cdMS = QueryBaseCooldownMS(resolvedID)
+    if cdMS > 1500 then
+        return cdMS / 1000
     end
 
     local key = Compat.NormalizeSpellInput(spellInput)
@@ -1437,3 +1460,5 @@ function Compat.SetAlertEffects(frame, glowStyle, motionStyle)
         end
     end
 end
+
+

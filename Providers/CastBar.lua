@@ -42,22 +42,52 @@ function CastBarProvider.Evaluate(cfg, state)
     local name, text, texture, startTimeMS, endTimeMS, _, _, notInterruptible = UnitCastingInfo(unit)
     local isChannel = false
 
-    if not name then
+    if name == nil then
         name, text, texture, startTimeMS, endTimeMS, _, notInterruptible = UnitChannelInfo(unit)
         isChannel = true
     end
 
-    if not name then
+    if name == nil then
         state.active = false
         return
     end
 
     state.active = true
     state.isChannel = isChannel
-    state.spellName = (text and text ~= "") and text or name
-    state.icon = texture or 134400
 
-    if not Compat.IsSecret(startTimeMS) and not Compat.IsSecret(endTimeMS) and startTimeMS and endTimeMS then
+    if text ~= nil then
+        if Compat.IsSecret(text) then
+            state.spellName = text
+        elseif text ~= "" then
+            state.spellName = text
+        else
+            state.spellName = name
+        end
+    else
+        state.spellName = name
+    end
+
+    if texture ~= nil then
+        state.icon = texture
+    else
+        state.icon = 134400
+    end
+
+    local durationObj = nil
+    if (not isChannel) and UnitCastingDuration then
+        local ok, obj = pcall(UnitCastingDuration, unit)
+        if ok and obj then
+            durationObj = obj
+        end
+    elseif isChannel and UnitChannelDuration then
+        local ok, obj = pcall(UnitChannelDuration, unit)
+        if ok and obj then
+            durationObj = obj
+        end
+    end
+    state.durationObj = durationObj
+
+    if startTimeMS ~= nil and endTimeMS ~= nil and (not Compat.IsSecret(startTimeMS)) and (not Compat.IsSecret(endTimeMS)) then
         state.startTime = startTimeMS / 1000
         state.endTime = endTimeMS / 1000
         state.duration = math.max(0.01, state.endTime - state.startTime)
@@ -67,7 +97,7 @@ function CastBarProvider.Evaluate(cfg, state)
         state.duration = nil
     end
 
-    if not Compat.IsSecret(notInterruptible) then
+    if notInterruptible ~= nil and (not Compat.IsSecret(notInterruptible)) then
         state.notInterruptible = notInterruptible and true or false
     else
         state.notInterruptible = false

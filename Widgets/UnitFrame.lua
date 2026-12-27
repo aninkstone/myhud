@@ -347,6 +347,11 @@ local function LayoutUnitFrame(frame, cfg)
     ApplyOutlinedFont(frame.hpValText, mainFontSize)
     ApplyOutlinedFont(frame.pwPctText, subFontSize)
     ApplyOutlinedFont(frame.pwValText, subFontSize)
+
+    local barAreaW = hasPortrait and math.max(40, w - h - pGap) or w
+    local nameMaxW = math.max(40, barAreaW - 36)
+    frame.nameText:SetWidth(nameMaxW)
+    frame.nameText:SetHeight(mainFontSize + 4)
 end
 
 local function Apply3DModelUnit(model, targetUnit)
@@ -522,11 +527,10 @@ function UnitFrameWidget.Create(parent, cfg)
 
     local nameText = overlayLayer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameText:SetPoint("LEFT", hpBar, "TOPLEFT", 4, 1)
-    nameText:SetPoint("RIGHT", levelText, "LEFT", -6, 0)
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
-    if nameText.SetMaxLines then
-        nameText:SetMaxLines(1)
+    if nameText.SetNonSpaceWrap then
+        nameText:SetNonSpaceWrap(false)
     end
     frame.nameText = nameText
 
@@ -558,7 +562,6 @@ function UnitFrameWidget.Create(parent, cfg)
     pwValText:SetTextColor(1, 1, 1, 1)
     frame.pwValText = pwValText
 
-    -- 下侧光环容器
     local auraContainer = CreateFrame("Frame", nil, frame)
     auraContainer:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
     auraContainer:SetSize(220, 48)

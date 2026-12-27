@@ -283,6 +283,77 @@ function CastBarWidget.Reset(frame, cfg)
     LayoutCastBar(frame, cfg)
 end
 
+local function EnsureSafeZone(frame)
+    if frame.safeZone then
+        return frame.safeZone
+    end
+
+    local sz = frame.bar:CreateTexture(nil, "ARTWORK", nil, 3)
+    sz:SetColorTexture(0.85, 0.16, 0.16, 0.62)
+    sz:Hide()
+    frame.safeZone = sz
+    return sz
+end
+
+local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
+    local sz = EnsureSafeZone(frame)
+    if unit ~= "player" then
+        sz:Hide()
+        return
+    end
+
+    local barW = frame.bar:GetWidth()
+    if not barW or barW <= 1 then
+        local totalW = cfg.width or 220
+        local h = cfg.height or 18
+        if cfg.showIcon ~= false then
+            barW = math.max(20, totalW - h - 2)
+        else
+            barW = totalW
+        end
+    end
+
+    local ratio = 0
+    if isPreview then
+        ratio = 0.12
+    elseif duration and duration > 0 and GetNetStats then
+        local _, _, latencyHome, latencyWorld = GetNetStats()
+        local lagMS = latencyWorld
+        if not lagMS or lagMS <= 0 then
+            lagMS = latencyHome or 0
+        end
+        if lagMS > 0 then
+            ratio = (lagMS / 1000) / duration
+        end
+    end
+
+    if ratio <= 0 then
+        sz:Hide()
+        return
+    end
+
+    if ratio > 0.5 then
+        ratio = 0.5
+    end
+
+    local szW = barW * ratio
+    if szW < 1 then
+        sz:Hide()
+        return
+    end
+
+    sz:ClearAllPoints()
+    if isChannel then
+        sz:SetPoint("TOPLEFT", frame.bar, "TOPLEFT", 0, 0)
+        sz:SetPoint("BOTTOMLEFT", frame.bar, "BOTTOMLEFT", 0, 0)
+    else
+        sz:SetPoint("TOPRIGHT", frame.bar, "TOPRIGHT", 0, 0)
+        sz:SetPoint("BOTTOMRIGHT", frame.bar, "BOTTOMRIGHT", 0, 0)
+    end
+    sz:SetWidth(szW)
+    sz:Show()
+end
+
 function CastBarWidget.ApplyState(frame, state, isEditMode)
     local cfg = frame.cfg
     local unit = cfg.unit or "player"
@@ -294,6 +365,7 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
     if not state.active then
         frame.driver:Hide()
         if not isEditMode then
+            UpdateSafeZone(frame, cfg, unit, nil, false, false)
             frame:Hide()
             return
         end
@@ -304,6 +376,7 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         frame.bar:SetMinMaxValues(0, 1)
         frame.bar:SetValue(0.65)
         UpdateSparkPosition(frame, 0.65)
+        UpdateSafeZone(frame, cfg, unit, nil, false, true)
 
         if cfg.showSpellName ~= false then
             frame.spellText:SetText(unit == "target" and "火球术 (可打断高亮预览)" or "猛击 (施法预览)")
@@ -322,15 +395,26 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
     end
 
     frame:Show()
-    frame.iconTex:SetTexture(state.icon or 134400)
+    if state.icon ~= nil then
+        frame.iconTex:SetTexture(state.icon)
+    else
+        frame.iconTex:SetTexture(134400)
+    end
     ApplyBarColors(frame, state.isHostile, state.isChannel, state.notInterruptible, frame._bgAlpha)
 
     if cfg.showSpellName ~= false then
-        local title = state.spellName or ""
-        if state.notInterruptible then
-            title = "[锁] " .. title
+        if state.spellName ~= nil then
+            if state.notInterruptible then
+                local okFmt = pcall(frame.spellText.SetFormattedText, frame.spellText, "[锁] %s", state.spellName)
+                if not okFmt then
+                    frame.spellText:SetText(state.spellName)
+                end
+            else
+                frame.spellText:SetText(state.spellName)
+            end
+        else
+            frame.spellText:SetText("")
         end
-        frame.spellText:SetText(title)
         frame.spellText:Show()
     else
         frame.spellText:Hide()
@@ -350,6 +434,7 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         frame.bar:SetMinMaxValues(0, 1)
         frame.bar:SetValue(ratio)
         UpdateSparkPosition(frame, ratio)
+        UpdateSafeZone(frame, cfg, unit, state.duration, frame._isChannel, false)
 
         if cfg.showTimer ~= false then
             frame.timeText:SetText(string.format("%.1fs", remain))
@@ -359,12 +444,33 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         end
 
         frame.driver:Show()
+    elseif state.durationObj and frame.bar.SetTimerDuration then
+        frame.driver:Hide()
+        frame._startTime = nil
+        frame._endTime = nil
+        frame._duration = nil
+        frame.spark:Hide()
+        frame.timeText:Hide()
+        UpdateSafeZone(frame, cfg, unit, nil, false, false)
+
+        local applied = false
+        if Enum and Enum.StatusBarInterpolation and Enum.StatusBarTimerDirection then
+            local dir = state.isChannel and Enum.StatusBarTimerDirection.RemainingTime or Enum.StatusBarTimerDirection.ElapsedTime
+            applied = pcall(frame.bar.SetTimerDuration, frame.bar, state.durationObj, Enum.StatusBarInterpolation.Immediate, dir)
+        end
+        if not applied then
+            pcall(frame.bar.SetTimerDuration, frame.bar, state.durationObj)
+        end
     else
         frame.driver:Hide()
+        frame._startTime = nil
+        frame._endTime = nil
+        frame._duration = nil
         frame.bar:SetMinMaxValues(0, 1)
         frame.bar:SetValue(1)
         frame.spark:Hide()
         frame.timeText:Hide()
+        UpdateSafeZone(frame, cfg, unit, nil, false, false)
     end
 end
 
