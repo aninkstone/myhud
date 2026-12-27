@@ -36,6 +36,8 @@ function UnitFrameProvider.GetSubscriptions(cfg)
             { event = "UNIT_NAME_UPDATE", unit = "player" },
             { event = "UNIT_PORTRAIT_UPDATE", unit = "player" },
             { event = "UNIT_MODEL_CHANGED", unit = "player" },
+            "PLAYER_REGEN_DISABLED",
+            "PLAYER_REGEN_ENABLED",
             "PLAYER_ENTERING_WORLD",
         }
     end
@@ -53,6 +55,8 @@ function UnitFrameProvider.GetSubscriptions(cfg)
             { event = "UNIT_NAME_UPDATE", unit = "target" },
             { event = "UNIT_PORTRAIT_UPDATE", unit = "target" },
             { event = "UNIT_MODEL_CHANGED", unit = "target" },
+            "PLAYER_REGEN_DISABLED",
+            "PLAYER_REGEN_ENABLED",
             "PLAYER_ENTERING_WORLD",
         }
     end
@@ -138,13 +142,21 @@ function UnitFrameProvider.Evaluate(cfg, state)
 
     state.exists = true
     state.active = true
-    state.name = UnitName(unit) or ""
+
+    local uName = UnitName(unit)
+    if uName ~= nil then
+        state.name = uName
+    else
+        state.name = ""
+    end
 
     local lvl = UnitLevel(unit)
-    if lvl and lvl < 0 then
-        state.level = "??"
-    elseif lvl then
-        state.level = tostring(lvl)
+    if lvl ~= nil and (not Compat.IsSecret(lvl)) then
+        if lvl < 0 then
+            state.level = "??"
+        else
+            state.level = tostring(lvl)
+        end
     else
         state.level = ""
     end

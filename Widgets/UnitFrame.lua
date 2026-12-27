@@ -3,8 +3,14 @@ local _, NS = ...
 local UnitFrameWidget = {}
 
 local blizzHiddenState = {}
+local blizzKeepAlive = {}
 local blizzHooked = {}
 local activePortraitFrames = {}
+
+local nativeTargetAuraOwner = nil
+local nativeTargetAuraHooked = false
+local nativePlayerAuraOwner = nil
+local savedBuffFramePos = nil
 
 local function ApplyOutlinedFont(fs, size)
     if fs._appliedFontSize == size then
@@ -33,21 +39,35 @@ local function GetBlizzardFrameForUnit(unit)
     return nil
 end
 
-local function SyncBlizzardFrameVisibility(unit, shouldHide)
+local function SetFrameMouseTree(blizzFrame, enabled)
+    if InCombatLockdown() or not blizzFrame then
+        return
+    end
+    pcall(blizzFrame.EnableMouse, blizzFrame, enabled)
+    if blizzFrame.TargetFrameContainer and blizzFrame.TargetFrameContainer.EnableMouse then
+        pcall(blizzFrame.TargetFrameContainer.EnableMouse, blizzFrame.TargetFrameContainer, enabled)
+    end
+    if blizzFrame.TargetFrameContent and blizzFrame.TargetFrameContent.EnableMouse then
+        pcall(blizzFrame.TargetFrameContent.EnableMouse, blizzFrame.TargetFrameContent, enabled)
+    end
+end
+
+local function SyncBlizzardFrameVisibility(unit, shouldHide, keepAliveForAuras)
     local blizzFrame = GetBlizzardFrameForUnit(unit)
     if not blizzFrame then
         return
     end
 
     blizzHiddenState[unit] = shouldHide and true or false
+    blizzKeepAlive[unit] = (shouldHide and keepAliveForAuras) and true or false
 
     if not blizzHooked[unit] and hooksecurefunc then
         blizzHooked[unit] = true
         hooksecurefunc(blizzFrame, "Show", function(self)
             if blizzHiddenState[unit] then
                 self:SetAlpha(0)
-                if not InCombatLockdown() then
-                    self:EnableMouse(false)
+                if (not blizzKeepAlive[unit]) and (not InCombatLockdown()) then
+                    SetFrameMouseTree(self, false)
                     self:Hide()
                 end
             end
@@ -63,15 +83,21 @@ local function SyncBlizzardFrameVisibility(unit, shouldHide)
         pcall(function()
             blizzFrame:SetAlpha(0)
             if not InCombatLockdown() then
-                blizzFrame:EnableMouse(false)
-                blizzFrame:Hide()
+                SetFrameMouseTree(blizzFrame, false)
+                if blizzKeepAlive[unit] then
+                    if unit == "player" or UnitExists(unit) then
+                        blizzFrame:Show()
+                    end
+                else
+                    blizzFrame:Hide()
+                end
             end
         end)
     else
         pcall(function()
             blizzFrame:SetAlpha(1)
             if not InCombatLockdown() then
-                blizzFrame:EnableMouse(true)
+                SetFrameMouseTree(blizzFrame, true)
                 if unit == "player" or UnitExists(unit) then
                     blizzFrame:Show()
                 end
@@ -182,9 +208,179 @@ local function ApplyAuraButtonFonts(btn, size, fontSize, showTimer)
     end
 end
 
+local function GetNativeTargetAuraContainer()
+    if TargetFrame and TargetFrame.GetAuraContainer then
+        local ok, container = pcall(TargetFrame.GetAuraContainer, TargetFrame)
+        if ok and container then
+            return container
+        end
+    end
+    return nil
+end
+
+local function RepositionNativeTargetAuras()
+    local frame = nativeTargetAuraOwner
+    if not frame or not frame.auraContainer then
+        return
+    end
+
+    local container = GetNativeTargetAuraContainer()
+    if not container then
+        return
+    end
+
+    if container.IsProtected and container:IsProtected() and InCombatLockdown() then
+        return
+    end
+
+    local cfg = frame.cfg or {}
+    local size = math.max(10, math.min(36, tonumber(cfg.auraSize) or 16))
+    local scale = math.max(0.55, math.min(1.8, size / 21))
+
+    pcall(function()
+        if container.SetIgnoreParentAlpha then
+            container:SetIgnoreParentAlpha(true)
+        end
+        container:SetAlpha(1)
+        container:SetScale(scale)
+        container:ClearAllPoints()
+        container:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", 0, 0)
+    end)
+end
+
+local function AttachNativeTargetAuras(frame)
+    local container = GetNativeTargetAuraContainer()
+    if not container then
+        return false
+    end
+
+    nativeTargetAuraOwner = frame
+
+    if (not nativeTargetAuraHooked) and hooksecurefunc and TargetFrame then
+        nativeTargetAuraHooked = true
+        if TargetFrame.AnchorAuraContainer then
+            hooksecurefunc(TargetFrame, "AnchorAuraContainer", function()
+                if nativeTargetAuraOwner then
+                    RepositionNativeTargetAuras()
+                end
+            end)
+        end
+        if TargetFrame.UpdateAuraContainerAnchors then
+            hooksecurefunc(TargetFrame, "UpdateAuraContainerAnchors", function()
+                if nativeTargetAuraOwner then
+                    RepositionNativeTargetAuras()
+                end
+            end)
+        end
+    end
+
+    RepositionNativeTargetAuras()
+    return true
+end
+
+local function DetachNativeTargetAuras(frame)
+    if nativeTargetAuraOwner ~= frame then
+        return
+    end
+    nativeTargetAuraOwner = nil
+
+    local container = GetNativeTargetAuraContainer()
+    if container and ((not container.IsProtected) or (not container:IsProtected()) or (not InCombatLockdown())) then
+        pcall(function()
+            if container.SetIgnoreParentAlpha then
+                container:SetIgnoreParentAlpha(false)
+            end
+            container:SetScale(1)
+            if TargetFrame and TargetFrame.UpdateAuraContainerAnchors then
+                TargetFrame:UpdateAuraContainerAnchors()
+            end
+        end)
+    end
+end
+
+local function AttachNativePlayerAuras(frame)
+    if not BuffFrame or not BuffFrame.auraFrames then
+        return false
+    end
+
+    nativePlayerAuraOwner = frame
+
+    if InCombatLockdown() then
+        return true
+    end
+
+    if not savedBuffFramePos then
+        local pt, relTo, relPt, x, y = BuffFrame:GetPoint(1)
+        savedBuffFramePos = {
+            point = pt or "TOPRIGHT",
+            relTo = relTo or UIParent,
+            relPoint = relPt or "TOPRIGHT",
+            x = x or -205,
+            y = y or -13,
+            scale = BuffFrame:GetScale() or 1,
+        }
+    end
+
+    local cfg = frame.cfg or {}
+    local size = math.max(10, math.min(36, tonumber(cfg.auraSize) or 16))
+    local scale = math.max(0.45, math.min(1.5, size / 30))
+
+    pcall(function()
+        BuffFrame:SetScale(scale)
+        BuffFrame:ClearAllPoints()
+        BuffFrame:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", 0, 0)
+    end)
+
+    return true
+end
+
+local function DetachNativePlayerAuras(frame)
+    if nativePlayerAuraOwner ~= frame then
+        return
+    end
+    nativePlayerAuraOwner = nil
+
+    if BuffFrame and savedBuffFramePos and (not InCombatLockdown()) then
+        pcall(function()
+            BuffFrame:SetScale(savedBuffFramePos.scale or 1)
+            BuffFrame:ClearAllPoints()
+            BuffFrame:SetPoint(
+                savedBuffFramePos.point,
+                savedBuffFramePos.relTo,
+                savedBuffFramePos.relPoint,
+                savedBuffFramePos.x,
+                savedBuffFramePos.y
+            )
+        end)
+    end
+end
+
 local function RenderUnitAuras(frame, cfg, state, isEditMode)
+    local unit = cfg.unit or "player"
+
     if not cfg.showAuras then
+        if unit == "target" then
+            DetachNativeTargetAuras(frame)
+        elseif unit == "player" then
+            DetachNativePlayerAuras(frame)
+        end
         frame.auraContainer:Hide()
+        return
+    end
+
+    if unit == "target" and state.exists and AttachNativeTargetAuras(frame) then
+        frame.auraContainer:Show()
+        for i = 1, #frame.auraButtons do
+            frame.auraButtons[i]:Hide()
+        end
+        return
+    end
+
+    if unit == "player" and (not isEditMode or state.exists) and AttachNativePlayerAuras(frame) then
+        frame.auraContainer:Show()
+        for i = 1, #frame.auraButtons do
+            frame.auraButtons[i]:Hide()
+        end
         return
     end
 
@@ -210,7 +406,6 @@ local function RenderUnitAuras(frame, cfg, state, isEditMode)
     local gap = 2
     local totalW = math.max(80, tonumber(cfg.width) or 220)
     local perRow = math.max(1, math.floor((totalW + gap) / (size + gap)))
-    local unit = cfg.unit or "player"
 
     frame.auraContainer:Show()
     for i = 1, #frame.auraButtons do
@@ -226,7 +421,16 @@ local function RenderUnitAuras(frame, cfg, state, isEditMode)
         btn:SetSize(size, size)
         btn:ClearAllPoints()
         btn:SetPoint("TOPLEFT", frame.auraContainer, "TOPLEFT", colIdx * (size + gap), -rowIdx * (size + gap))
-        btn.icon:SetTexture(d.icon or 134400)
+
+        if d.icon ~= nil then
+            local okTex = pcall(btn.icon.SetTexture, btn.icon, d.icon)
+            if not okTex then
+                btn.icon:SetTexture(134400)
+            end
+        else
+            btn.icon:SetTexture(134400)
+        end
+
         btn._unit = unit
         btn._auraData = state.exists and d or nil
 
@@ -238,17 +442,25 @@ local function RenderUnitAuras(frame, cfg, state, isEditMode)
             btn.border:SetColorTexture(0.15, 0.15, 0.18, 1)
         end
 
-        if d.countText and d.countText ~= "" then
-            btn.count:SetText(d.countText)
-            btn.count:Show()
+        if d.countText ~= nil then
+            local okCnt = pcall(btn.count.SetText, btn.count, d.countText)
+            if okCnt then
+                btn.count:Show()
+            else
+                btn.count:SetText("")
+                btn.count:Hide()
+            end
         else
             btn.count:SetText("")
             btn.count:Hide()
         end
 
-        if d.durationObj and btn.cooldown.SetCooldownFromDurationObject then
-            btn.cooldown:SetCooldownFromDurationObject(d.durationObj)
-        elseif d.duration and d.expirationTime and (not Compat.IsSecret(d.duration)) and (not Compat.IsSecret(d.expirationTime)) then
+        if d.durationObj ~= nil and btn.cooldown.SetCooldownFromDurationObject then
+            local okCd = pcall(btn.cooldown.SetCooldownFromDurationObject, btn.cooldown, d.durationObj)
+            if not okCd then
+                btn.cooldown:Clear()
+            end
+        elseif d.duration ~= nil and d.expirationTime ~= nil and (not Compat.IsSecret(d.duration)) and (not Compat.IsSecret(d.expirationTime)) then
             if d.duration > 0 and d.expirationTime > 0 then
                 btn.cooldown:SetCooldown(d.expirationTime - d.duration, d.duration)
             else
@@ -763,6 +975,8 @@ end
 
 function UnitFrameWidget.Reset(frame, cfg)
     activePortraitFrames[frame] = nil
+    DetachNativeTargetAuras(frame)
+    DetachNativePlayerAuras(frame)
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
 
@@ -793,7 +1007,8 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     frame._isEditMode = isEditMode and true or false
 
     LayoutUnitFrame(frame, cfg)
-    SyncBlizzardFrameVisibility(unit, cfg.hideBlizzard and true or false)
+    local keepAliveForAuras = (unit == "target" and cfg.showAuras and GetNativeTargetAuraContainer() ~= nil)
+    SyncBlizzardFrameVisibility(unit, cfg.hideBlizzard and true or false, keepAliveForAuras)
 
     if unit == "targettarget" then
         frame.totDriver:Show()
@@ -894,10 +1109,20 @@ function UnitFrameWidget.ApplyState(frame, state, isEditMode)
     end
 
     if cfg.showNameLevel then
-        frame.nameText:SetText(state.name or "")
+        if state.name ~= nil then
+            frame.nameText:SetText(state.name)
+        else
+            frame.nameText:SetText("")
+        end
         frame.nameText:SetTextColor(nameC[1], nameC[2], nameC[3], 1)
-        frame.levelText:SetText(state.level or "")
+
+        if state.level ~= nil then
+            frame.levelText:SetText(state.level)
+        else
+            frame.levelText:SetText("")
+        end
         frame.levelText:SetTextColor(nameC[1], nameC[2], nameC[3], 1)
+
         frame.nameText:Show()
         frame.levelText:Show()
     else
@@ -961,6 +1186,8 @@ end
 
 function UnitFrameWidget.Destroy(frame)
     activePortraitFrames[frame] = nil
+    DetachNativeTargetAuras(frame)
+    DetachNativePlayerAuras(frame)
     frame.totDriver:Hide()
     frame.auraContainer:Hide()
 
@@ -975,7 +1202,7 @@ function UnitFrameWidget.Destroy(frame)
     end
 
     if frame.cfg and frame.cfg.unit then
-        SyncBlizzardFrameVisibility(frame.cfg.unit, false)
+        SyncBlizzardFrameVisibility(frame.cfg.unit, false, false)
     end
     if not InCombatLockdown() then
         if UnregisterUnitWatch then

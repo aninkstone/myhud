@@ -78,89 +78,91 @@ function Compat.GetPresetColor(colorKey)
 end
 
 function Compat.ScanUnitAurasForDisplay(unit, filter, maxCount, outList)
-    local results = outList or {}
+    outList = outList or {}
     if not unit or not UnitExists(unit) then
-        return results
+        return outList
     end
 
-    local limit = maxCount or 12
-    local auraFilter = filter or "HELPFUL"
-    local isHarmfulFilter = (string.find(auraFilter, "HARMFUL", 1, true) ~= nil)
+    local limit = tonumber(maxCount) or 12
+    if #outList >= limit then
+        return outList
+    end
 
-    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-        for i = 1, 40 do
-            if #results >= limit then
+    local isHarmful = (type(filter) == "string" and string.find(filter, "HARMFUL", 1, true) ~= nil)
+    local idx = 1
+
+    while idx <= 40 and #outList < limit do
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, idx, filter)
+            if not ok or data == nil then
                 break
             end
 
-            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, auraFilter)
-            if not ok or not data then
-                break
-            end
-
+            local auraInstanceID = data.auraInstanceID
             local durationObj = nil
-            if data.auraInstanceID and C_UnitAuras.GetAuraDuration then
-                local okDur, obj = pcall(C_UnitAuras.GetAuraDuration, unit, data.auraInstanceID)
-                if okDur then
+            if auraInstanceID ~= nil and C_UnitAuras.GetAuraDuration then
+                local okDur, obj = pcall(C_UnitAuras.GetAuraDuration, unit, auraInstanceID)
+                if okDur and obj ~= nil then
                     durationObj = obj
                 end
             end
 
-            local countText = ""
-            if data.applications ~= nil then
-                if not Compat.IsSecret(data.applications) then
-                    if data.applications > 1 then
-                        countText = tostring(data.applications)
-                    end
-                elseif data.auraInstanceID and C_UnitAuras.GetAuraApplicationDisplayCount then
-                    local okCnt, cntStr = pcall(C_UnitAuras.GetAuraApplicationDisplayCount, unit, data.auraInstanceID, 2, 99)
-                    if okCnt and cntStr then
-                        countText = cntStr
-                    end
+            local countText = nil
+            if auraInstanceID ~= nil and C_UnitAuras.GetAuraApplicationDisplayCount then
+                local okCnt, txt = pcall(C_UnitAuras.GetAuraApplicationDisplayCount, unit, auraInstanceID, 2, 999)
+                if okCnt and txt ~= nil then
+                    countText = txt
+                end
+            end
+            if countText == nil and data.applications ~= nil and (not Compat.IsSecret(data.applications)) then
+                if data.applications > 1 then
+                    countText = tostring(data.applications)
                 end
             end
 
-            table.insert(results, {
-                index = i,
-                filter = auraFilter,
-                auraInstanceID = data.auraInstanceID,
-                icon = data.icon or 134400,
+            table.insert(outList, {
+                icon = data.icon,
+                countText = countText,
+                isHarmful = isHarmful,
+                durationObj = durationObj,
                 duration = data.duration,
                 expirationTime = data.expirationTime,
-                durationObj = durationObj,
-                countText = countText,
-                isHarmful = isHarmfulFilter,
+                auraInstanceID = auraInstanceID,
+                index = idx,
+                filter = filter,
             })
-        end
-        return results
-    end
-
-    if UnitAura then
-        for i = 1, 40 do
-            if #results >= limit then
+        elseif UnitAura then
+            local name, icon, count, _, duration, expirationTime = UnitAura(unit, idx, filter)
+            if name == nil then
                 break
             end
 
-            local name, icon, count, _, duration, expirationTime = UnitAura(unit, i, auraFilter)
-            if not name then
-                break
+            local countText = nil
+            if count ~= nil and (not Compat.IsSecret(count)) then
+                if count > 1 then
+                    countText = tostring(count)
+                end
             end
 
-            table.insert(results, {
-                index = i,
-                filter = auraFilter,
-                auraInstanceID = nil,
-                icon = icon or 134400,
+            table.insert(outList, {
+                icon = icon,
+                countText = countText,
+                isHarmful = isHarmful,
+                durationObj = nil,
                 duration = duration,
                 expirationTime = expirationTime,
-                durationObj = nil,
-                countText = (count and count > 1) and tostring(count) or "",
-                isHarmful = isHarmfulFilter,
+                auraInstanceID = nil,
+                index = idx,
+                filter = filter,
             })
+        else
+            break
         end
+
+        idx = idx + 1
     end
 
-    return results
+    return outList
 end
 
 Compat.SOUND_OPTIONS = {
