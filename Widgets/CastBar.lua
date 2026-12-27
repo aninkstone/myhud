@@ -89,6 +89,13 @@ local function SyncBlizzardCastVisibility(unit, shouldHide)
     end
 end
 
+local function FormatCastTimerText(remain, lagMS)
+    if lagMS and lagMS > 0 then
+        return string.format("%.1fs |cffff6666(%dms)|r", remain, math.floor(lagMS + 0.5))
+    end
+    return string.format("%.1fs", remain)
+end
+
 local function LayoutCastBar(frame, cfg)
     local w = math.max(100, tonumber(cfg.width) or 240)
     local h = math.max(12, tonumber(cfg.height) or 18)
@@ -126,6 +133,19 @@ local function LayoutCastBar(frame, cfg)
     ApplyOutlinedFont(frame.spellText, fontSize)
     ApplyOutlinedFont(frame.timeText, fontSize)
     frame.spark:SetSize(3, h)
+
+    local barW = showIcon and math.max(20, w - h - 2) or w
+    local reserveTimerW = 0
+    if cfg.showTimer ~= false then
+        if (cfg.unit or "player") == "player" then
+            reserveTimerW = 86
+        else
+            reserveTimerW = 42
+        end
+    end
+    local spellMaxW = math.max(30, barW - reserveTimerW - 10)
+    frame.spellText:SetWidth(spellMaxW)
+    frame.spellText:SetHeight(fontSize + 4)
 end
 
 local function ApplyBarColors(frame, isHostile, isChannel, notInterruptible, bgAlpha)
@@ -215,11 +235,10 @@ function CastBarWidget.Create(parent, cfg)
 
     local spellText = textLayer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     spellText:SetPoint("LEFT", textLayer, "LEFT", 5, 0)
-    spellText:SetPoint("RIGHT", timeText, "LEFT", -6, 0)
     spellText:SetJustifyH("LEFT")
     spellText:SetWordWrap(false)
-    if spellText.SetMaxLines then
-        spellText:SetMaxLines(1)
+    if spellText.SetNonSpaceWrap then
+        spellText:SetNonSpaceWrap(false)
     end
     frame.spellText = spellText
 
@@ -246,6 +265,7 @@ function CastBarWidget.Create(parent, cfg)
             frame._startTime = nil
             frame._endTime = nil
             frame._duration = nil
+            frame._lagMS = 0
             if not frame._isEditMode then
                 frame:Hide()
             end
@@ -258,7 +278,7 @@ function CastBarWidget.Create(parent, cfg)
         UpdateSparkPosition(frame, ratio)
 
         if frame.cfg and frame.cfg.showTimer ~= false then
-            frame.timeText:SetText(string.format("%.1fs", remain))
+            frame.timeText:SetText(FormatCastTimerText(remain, frame._lagMS))
             frame.timeText:Show()
         else
             frame.timeText:Hide()
@@ -274,14 +294,19 @@ function CastBarWidget.Reset(frame, cfg)
     frame._startTime = nil
     frame._endTime = nil
     frame._duration = nil
+    frame._lagMS = 0
     frame._isEditMode = false
     frame.spark:Hide()
+    if frame.safeZone then
+        frame.safeZone:Hide()
+    end
     frame.editTitle:Hide()
     frame.bar:SetValue(0)
     frame.spellText:SetText("")
     frame.timeText:SetText("")
     LayoutCastBar(frame, cfg)
 end
+
 
 local function EnsureSafeZone(frame)
     if frame.safeZone then
@@ -297,15 +322,17 @@ end
 
 local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
     local sz = EnsureSafeZone(frame)
+    frame._lagMS = 0
+
     if unit ~= "player" then
         sz:Hide()
-        return
+        return 0
     end
 
     local barW = frame.bar:GetWidth()
     if not barW or barW <= 1 then
-        local totalW = cfg.width or 220
-        local h = cfg.height or 18
+        local totalW = math.max(100, tonumber(cfg.width) or 240)
+        local h = math.max(12, tonumber(cfg.height) or 18)
         if cfg.showIcon ~= false then
             barW = math.max(20, totalW - h - 2)
         else
@@ -314,11 +341,13 @@ local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
     end
 
     local ratio = 0
+    local lagMS = 0
     if isPreview then
         ratio = 0.12
+        lagMS = 42
     elseif duration and duration > 0 and GetNetStats then
         local _, _, latencyHome, latencyWorld = GetNetStats()
-        local lagMS = latencyWorld
+        lagMS = latencyWorld
         if not lagMS or lagMS <= 0 then
             lagMS = latencyHome or 0
         end
@@ -327,9 +356,11 @@ local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
         end
     end
 
+    frame._lagMS = lagMS
+
     if ratio <= 0 then
         sz:Hide()
-        return
+        return lagMS
     end
 
     if ratio > 0.5 then
@@ -339,7 +370,7 @@ local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
     local szW = barW * ratio
     if szW < 1 then
         sz:Hide()
-        return
+        return lagMS
     end
 
     sz:ClearAllPoints()
@@ -352,6 +383,7 @@ local function UpdateSafeZone(frame, cfg, unit, duration, isChannel, isPreview)
     end
     sz:SetWidth(szW)
     sz:Show()
+    return lagMS
 end
 
 function CastBarWidget.ApplyState(frame, state, isEditMode)
@@ -376,7 +408,7 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         frame.bar:SetMinMaxValues(0, 1)
         frame.bar:SetValue(0.65)
         UpdateSparkPosition(frame, 0.65)
-        UpdateSafeZone(frame, cfg, unit, nil, false, true)
+        local lagMS = UpdateSafeZone(frame, cfg, unit, nil, false, true)
 
         if cfg.showSpellName ~= false then
             frame.spellText:SetText(unit == "target" and "火球术 (可打断高亮预览)" or "猛击 (施法预览)")
@@ -386,7 +418,7 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         end
 
         if cfg.showTimer ~= false then
-            frame.timeText:SetText("1.4s")
+            frame.timeText:SetText(FormatCastTimerText(1.4, lagMS))
             frame.timeText:Show()
         else
             frame.timeText:Hide()
@@ -434,10 +466,10 @@ function CastBarWidget.ApplyState(frame, state, isEditMode)
         frame.bar:SetMinMaxValues(0, 1)
         frame.bar:SetValue(ratio)
         UpdateSparkPosition(frame, ratio)
-        UpdateSafeZone(frame, cfg, unit, state.duration, frame._isChannel, false)
+        local lagMS = UpdateSafeZone(frame, cfg, unit, state.duration, frame._isChannel, false)
 
         if cfg.showTimer ~= false then
-            frame.timeText:SetText(string.format("%.1fs", remain))
+            frame.timeText:SetText(FormatCastTimerText(remain, lagMS))
             frame.timeText:Show()
         else
             frame.timeText:Hide()
@@ -476,6 +508,10 @@ end
 
 function CastBarWidget.Destroy(frame)
     frame.driver:Hide()
+    frame._lagMS = 0
+    if frame.safeZone then
+        frame.safeZone:Hide()
+    end
     if frame.cfg and frame.cfg.unit then
         SyncBlizzardCastVisibility(frame.cfg.unit, false)
     end
